@@ -1,7 +1,7 @@
 {
-  "name": "nova-ai",
+  "name": "vekthor-ai",
   "version": "2.0.0",
-  "description": "Nova AI — Multi-Provider Intelligence Platform with Real-Time Routing",
+  "description": "Vekthor AI — Asistente de inteligencia artificial multi-proveedor con memoria adaptativa",
   "type": "module",
   "engines": {
     "node": ">=22.0.0"

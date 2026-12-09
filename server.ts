@@ -41,6 +41,7 @@ app.use((_req, res, next) => {
 
 // ── CORS Estricto ─────────────────────────────────────────────────────────────
 const allowedOrigins = new Set<string>([
+  'https://vekthor-ai.vercel.app',
   'https://novaai-bay.vercel.app',
   'https://nova-ai.vercel.app',
   'http://localhost:3000',
@@ -111,7 +112,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
 });
 
 // ── Signed HttpOnly Session Cookie (Anti-IDOR) ───────────────────────────────
-const SESSION_COOKIE_NAME = 'nova_sid';
+const SESSION_COOKIE_NAME = 'vekthor_sid';
 const USER_ID_REGEX = /^usr_[a-f0-9]{16,32}$/;
 const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_IMAGE_BASE64_LENGTH = 7_200_000; // ~5 MB binario por imagen en Base64
@@ -123,8 +124,8 @@ function getSessionSecret(): string {
     process.env.GEMINI_API_KEY ||
     process.env.GROQ_API_KEY ||
     process.env.OPENROUTER_API_KEY ||
-    'nova-local-dev-secret';
-  return createHash('sha256').update(`nova_session_hmac::${seed}`).digest('hex');
+    'vekthor-local-dev-secret';
+  return createHash('sha256').update(`vekthor_session_hmac::${seed}`).digest('hex');
 }
 
 const SESSION_SECRET = getSessionSecret();
@@ -597,7 +598,7 @@ Promise.all([initDb(), initKnowledgeDb()]).catch((err) => {
 
 if (!process.env.VERCEL) {
   app.listen(PORT, HOST, () => {
-    console.log(`Nova AI Engine listening on http://${HOST}:${PORT}`);
+    console.log(`Vekthor AI Engine listening on http://${HOST}:${PORT}`);
   });
 }
 

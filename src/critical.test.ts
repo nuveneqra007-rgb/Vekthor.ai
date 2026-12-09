@@ -18,7 +18,7 @@ import {
 } from './critical.ts';
 
 test('normalizeCacheKey normalizes accents, typos, stopwords, and token ordering', () => {
-  const a = normalizeCacheKey('¿Oye Nova, cuándo juegan las Agulas Cibaenas hoy 29 de noviembre?', 'sports_event', 'America/Santo_Domingo');
+  const a = normalizeCacheKey('¿Oye Vekthor, cuándo juegan las Agulas Cibaenas hoy 29 de noviembre?', 'sports_event', 'America/Santo_Domingo');
   const b = normalizeCacheKey('cuando juegan aguilas cibaeñas 29 noviembre', 'sports_event', 'America/Santo_Domingo');
 
   assert.equal(a.cacheKey, b.cacheKey);

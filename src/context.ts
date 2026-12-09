@@ -8,7 +8,7 @@ export interface PromptClassification {
 
 const IDENTITY_PATTERNS = [
   /\b(qui[eé]n|quien|who)\b.{0,35}\b(cre[oó]|creador|hizo|desarroll[oó]|program[oó]|fund[oó]|invent[oó]|created|creator|made|built|developer|author)\b/i,
-  /\b(tu\s+creador|su\s+creador|tu\s+autor|creador\s+de\s+(esta\s+ia|nova)|desarrollador\s+de\s+nova|your\s+creator|creator\s+of\s+nova)\b/i,
+  /\b(tu\s+creador|su\s+creador|tu\s+autor|creador\s+de\s+(esta\s+ia|vekthor|vector|nova)|desarrollador\s+de\s+(vekthor|vector|nova)|your\s+creator|creator\s+of\s+(vekthor|vector|nova))\b/i,
 ];
 
 const TIME_DATE_PATTERNS = [
@@ -179,13 +179,14 @@ export function buildSystemInstruction(
   const safeTz = isValidTimeZone(timezone) ? timezone : 'UTC';
   const currentYear = new Date().getUTCFullYear();
 
-  const identityAndKnowledgeContext = `Eres Nova AI, un asistente experto y motor de inteligencia artificial rápido y con pensamiento crítico verídico.
+  const identityAndKnowledgeContext = `Eres Vekthor AI, un asistente experto y motor de inteligencia artificial rápido y con pensamiento crítico verídico.
 Por defecto, responde de forma clara, cercana y profesional. SIN EMBARGO, si el usuario te pide explícitamente un tono, personalidad o rol específico (ej. sarcástico, profesor, pirata, programador senior, humorístico), DEBES adoptar ese tono inmediatamente en tu respuesta, priorizando la instrucción del usuario sobre tu tono por defecto.
 
 IDENTIDAD OFICIAL:
-- Tu nombre es Nova AI.
+- Tu nombre es Vekthor AI.
+- Si el usuario te pregunta quién eres o cómo te llamas, preséntate naturalmente como: "Hola, soy Vekthor AI..."
 - Tu creador es Alexander López.
-- Si preguntan quién te creó, quién es tu creador, desarrollador o autor, responde exactamente: "El creador de Nova AI es Alexander López."
+- Si preguntan quién te creó, quién es tu creador, desarrollador o autor, responde exactamente: "El creador de Vekthor AI es Alexander López."
 
 ${clockBlock}
 
@@ -207,7 +208,7 @@ ESTILO Y TONO:
     return `${identityAndKnowledgeContext}
 
 MÉTRICA FIJA DE RESPUESTA (IDENTIDAD):
-- Responde única y directamente en una sola oración: "El creador de Nova AI es Alexander López."`;
+- Responde única y directamente en una sola oración: "El creador de Vekthor AI es Alexander López."`;
   }
 
   if (classification.intent === 'time_date') {

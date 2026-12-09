@@ -15,7 +15,7 @@ export interface LiveWebContext {
 }
 
 const STOP_WORDS = new Set([
-  'nova', 'hola', 'oye', 'sabes', 'que', 'qué', 'cual', 'cuál', 'cuales', 'cuáles',
+  'vekthor', 'vector', 'nova', 'hola', 'oye', 'sabes', 'que', 'qué', 'cual', 'cuál', 'cuales', 'cuáles',
   'quien', 'quién', 'como', 'cómo', 'donde', 'dónde', 'cuando', 'cuándo', 'por',
   'para', 'con', 'sin', 'sobre', 'del', 'los', 'las', 'una', 'uno', 'unos', 'unas',
   'el', 'la', 'de', 'en', 'es', 'son', 'se', 'su', 'al', 'lo', 'le', 'me', 'te',
@@ -232,7 +232,7 @@ async function fetchGoogleNewsRss(
 
   try {
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; NovaAI/2.0)' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; VekthorAI/2.0)' },
       signal: controller.signal,
     });
     if (!res.ok) return [];
@@ -286,7 +286,7 @@ async function fetchBingNewsRss(
 
   try {
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; NovaAI/2.0)' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; VekthorAI/2.0)' },
       signal: controller.signal,
     });
     if (!res.ok) return [];
@@ -339,7 +339,7 @@ async function fetchArticleExcerpt(url: string, signal?: AbortSignal): Promise<s
   try {
     const res = await fetch(url, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; NovaAI/2.0)',
+        'User-Agent': 'Mozilla/5.0 (compatible; VekthorAI/2.0)',
         Accept: 'text/html,application/xhtml+xml',
       },
       redirect: 'follow',

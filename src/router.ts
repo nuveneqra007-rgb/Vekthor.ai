@@ -359,8 +359,8 @@ async function* callOpenRouter(params: {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
-          'HTTP-Referer': process.env.APP_URL || 'https://nova-ai.koyeb.app',
-          'X-Title': 'Nova AI',
+          'HTTP-Referer': process.env.APP_URL || 'https://vekthor-ai.vercel.app',
+          'X-Title': 'Vekthor AI',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({

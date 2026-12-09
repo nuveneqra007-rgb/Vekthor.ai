@@ -1,5 +1,5 @@
 // ==============================================================================
-// NOVA AI — GRAVITY DISTORTION STARFIELD & WELCOME CENTERING CONTROLLER
+// VEKTHOR AI — GRAVITY DISTORTION STARFIELD & WELCOME CENTERING CONTROLLER
 // Lightweight 60fps 2D Canvas (zero WebGL overhead, pauses off-tab)
 // ==============================================================================
 (function () {

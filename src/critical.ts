@@ -72,6 +72,8 @@ export interface SanitizeResult {
 }
 
 const CACHE_STOPWORDS = new Set([
+  'vekthor',
+  'vector',
   'nova',
   'hola',
   'oye',

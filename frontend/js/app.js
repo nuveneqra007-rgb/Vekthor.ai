@@ -1,5 +1,5 @@
 // ==============================================================================
-// NOVA AI — CLIENT CONTROLLER, STREAMING SSE & SESSION WORKSPACE
+// VEKTHOR AI — CLIENT CONTROLLER, STREAMING SSE & SESSION WORKSPACE
 // ==============================================================================
 
 const $ = (id) => document.getElementById(id);
@@ -52,8 +52,8 @@ const metricLatGroq = $('metric-lat-groq');
 const eventFeed = $('event-feed');
 
 // ── Deleted Sessions Tombstone Manager (Persistencia en LocalStorage) ────────
-const DELETED_SESSIONS_KEY = 'nova_deleted_sessions';
-const BYOK_STORAGE_KEY = 'nova_byok_keys';
+const DELETED_SESSIONS_KEY = 'vekthor_deleted_sessions';
+const BYOK_STORAGE_KEY = 'vekthor_byok_keys';
 const SAFE_SESSION_ID_REGEX = /^chat_[a-zA-Z0-9_-]{4,64}$/;
 
 // Application State
@@ -158,18 +158,18 @@ function generateSessionId() {
 }
 
 function getOrCreateSessionId() {
-  let sid = localStorage.getItem('nova_active_chat_id') || localStorage.getItem('nova_session_id');
+  let sid = localStorage.getItem('vekthor_active_chat_id') || localStorage.getItem('nova_active_chat_id');
   if (!sid || !SAFE_SESSION_ID_REGEX.test(sid) || isSessionDeleted(sid)) {
     sid = generateSessionId();
-    localStorage.setItem('nova_active_chat_id', sid);
+    localStorage.setItem('vekthor_active_chat_id', sid);
   }
   return sid;
 }
 
 function setActiveSession(sid, titleText = 'Nueva consulta') {
   activeSessionId = sid;
-  localStorage.setItem('nova_active_chat_id', sid);
-  localStorage.setItem('nova_session_title', titleText);
+  localStorage.setItem('vekthor_active_chat_id', sid);
+  localStorage.setItem('vekthor_session_title', titleText);
   activeSessionTitle.textContent = titleText;
   renderSessionList();
 }
@@ -188,8 +188,8 @@ function showDockNotice(msg) {
 
 // ── Drawer & Sidebar Controls ────────────────────────────────────────────────
 function syncBackdrop() {
-  const isSidebarOpen = sidebar.classList.contains('open');
-  const isTelemetryOpen = telemetryDrawer.classList.contains('open');
+  const isSidebarOpen = Boolean(sidebar && sidebar.classList.contains('open'));
+  const isTelemetryOpen = Boolean(telemetryDrawer && telemetryDrawer.classList.contains('open'));
   if (isSidebarOpen || isTelemetryOpen) {
     drawerBackdrop.classList.add('visible');
   } else {
@@ -198,9 +198,10 @@ function syncBackdrop() {
 }
 
 function setTelemetryOpen(open) {
+  if (!telemetryDrawer) return;
   telemetryDrawer.classList.toggle('open', open);
   telemetryDrawer.setAttribute('aria-hidden', String(!open));
-  telemetryToggleBtn.setAttribute('aria-expanded', String(open));
+  if (telemetryToggleBtn) telemetryToggleBtn.setAttribute('aria-expanded', String(open));
   if (open) {
     fetchTelemetry();
     fetchHealth();
@@ -209,18 +210,21 @@ function setTelemetryOpen(open) {
 }
 
 function setSidebarOpen(open) {
+  if (!sidebar) return;
   sidebar.classList.toggle('open', open);
   syncBackdrop();
 }
 
-telemetryToggleBtn.addEventListener('click', () => {
-  const next = !telemetryDrawer.classList.contains('open');
-  setTelemetryOpen(next);
-});
+if (telemetryToggleBtn && telemetryDrawer) {
+  telemetryToggleBtn.addEventListener('click', () => {
+    const next = !telemetryDrawer.classList.contains('open');
+    setTelemetryOpen(next);
+  });
+}
 
-telemetryCloseBtn.addEventListener('click', () => setTelemetryOpen(false));
-menuToggleBtn.addEventListener('click', () => setSidebarOpen(true));
-sidebarCloseBtn.addEventListener('click', () => setSidebarOpen(false));
+if (telemetryCloseBtn) telemetryCloseBtn.addEventListener('click', () => setTelemetryOpen(false));
+if (menuToggleBtn) menuToggleBtn.addEventListener('click', () => setSidebarOpen(true));
+if (sidebarCloseBtn) sidebarCloseBtn.addEventListener('click', () => setSidebarOpen(false));
 
 drawerBackdrop.addEventListener('click', () => {
   setSidebarOpen(false);
@@ -241,8 +245,8 @@ document.addEventListener('keydown', (e) => {
       closeKnowledgeModal();
       return;
     }
-    if (telemetryDrawer.classList.contains('open')) setTelemetryOpen(false);
-    if (sidebar.classList.contains('open')) setSidebarOpen(false);
+    if (telemetryDrawer && telemetryDrawer.classList.contains('open')) setTelemetryOpen(false);
+    if (sidebar && sidebar.classList.contains('open')) setSidebarOpen(false);
   }
 });
 
@@ -515,7 +519,7 @@ function renderUserMessage(text, images = []) {
   messagesWrapper.appendChild(row);
 }
 
-function createAssistantBubble({ initialProvider = 'Conectando...', initialLatency = null, isStatic = false } = {}) {
+function createAssistantBubble({ initialProvider = 'Pensando…', initialLatency = null, isStatic = false } = {}) {
   const row = document.createElement('div');
   row.className = 'message-row';
 
@@ -529,12 +533,12 @@ function createAssistantBubble({ initialProvider = 'Conectando...', initialLaten
   metaLeft.className = 'routing-meta-left';
 
   const providerEl = document.createElement('span');
-  providerEl.className = `routing-provider ${getProviderClass(initialProvider)}`;
-  providerEl.textContent = initialProvider;
+  providerEl.className = 'routing-provider';
+  providerEl.textContent = isStatic ? 'Vekthor AI' : initialProvider;
 
   const latencyEl = document.createElement('span');
   latencyEl.className = 'routing-latency';
-  latencyEl.textContent = initialLatency !== null ? `· ${initialLatency} ms` : '';
+  latencyEl.textContent = '';
 
   metaLeft.appendChild(providerEl);
   metaLeft.appendChild(latencyEl);
@@ -548,20 +552,8 @@ function createAssistantBubble({ initialProvider = 'Conectando...', initialLaten
   copyResponseBtn.textContent = 'Copiar';
   copyResponseBtn.hidden = !isStatic;
 
-  const labelWrap = document.createElement('div');
-  labelWrap.className = 'routing-label-wrap';
-
-  const labelBtn = document.createElement('button');
-  labelBtn.type = 'button';
-  labelBtn.className = 'routing-label-btn';
-  labelBtn.textContent = 'Proof of Routing';
-  labelBtn.title = initialProvider
-    ? `${initialProvider}${initialLatency !== null ? ` · ${initialLatency} ms` : ''}`
-    : 'Proof of Routing';
-
-  labelWrap.appendChild(labelBtn);
+  const labelBtn = null;
   metaRight.appendChild(copyResponseBtn);
-  metaRight.appendChild(labelWrap);
 
   header.appendChild(metaLeft);
   header.appendChild(metaRight);
@@ -668,7 +660,7 @@ function formatChatErrorMessage(rawMessage, { isVision = false, statusCode = 0 }
   const msg = String(rawMessage || '').trim();
   if (isVision) {
     if (/GEMINI_API_KEY no configurada/i.test(msg)) {
-      return 'GEMINI_API_KEY no configurada. Agrégala en Ajustes (BYOK) o en el servidor para analizar imágenes.';
+      return 'El análisis de imágenes no está disponible temporalmente. Intenta nuevamente más tarde.';
     }
     if ((statusCode === 400 || statusCode === 413) && msg && !msg.startsWith('{') && !msg.startsWith('[')) {
       return msg;
@@ -690,7 +682,7 @@ async function handleSend() {
 
   if (!activeSessionId || isSessionDeleted(activeSessionId)) {
     activeSessionId = generateSessionId();
-    localStorage.setItem('nova_active_chat_id', activeSessionId);
+    localStorage.setItem('vekthor_active_chat_id', activeSessionId);
   }
 
   isStreaming = true;
@@ -812,12 +804,12 @@ async function handleSend() {
             providerEl.textContent = 'Investigando en la web…';
             latencyEl.textContent = '';
           } else if (event.type === 'connecting') {
-            providerEl.className = `routing-provider ${getProviderClass(event.provider)}`;
-            providerEl.textContent = `Conectando · ${event.provider}`;
+            providerEl.className = 'routing-provider';
+            providerEl.textContent = 'Pensando…';
             latencyEl.textContent = '';
           } else if (event.type === 'failover') {
-            providerEl.className = 'routing-provider failover';
-            providerEl.textContent = `Conmutando ➔ ${event.to_provider}`;
+            providerEl.className = 'routing-provider';
+            providerEl.textContent = 'Procesando…';
             latencyEl.textContent = '';
           } else if (event.type === 'chunk') {
             if (isFirstChunk) {
@@ -838,9 +830,9 @@ async function handleSend() {
             contentEl.innerHTML = sanitizeMarkdown(finalBody);
             enhanceCodeBlocks(contentEl);
 
-            providerEl.className = `routing-provider ${getProviderClass(event.provider)}`;
-            providerEl.textContent = event.provider;
-            latencyEl.textContent = `· ${event.latency_ms} ms`;
+            providerEl.className = 'routing-provider';
+            providerEl.textContent = 'Vekthor AI';
+            latencyEl.textContent = '';
             if (labelBtn) {
               const techInfo = `${event.provider} · ${event.latency_ms} ms`;
               labelBtn.title = techInfo;
@@ -886,7 +878,7 @@ async function handleSend() {
       contentEl.classList.remove('streaming');
       const fallbackErr = isVisionRequest
         ? FRIENDLY_VISION_ERROR_MESSAGE
-        : 'La conexión con el motor Nova se interrumpió antes de completar la respuesta.';
+        : 'La conexión con Vekthor AI se interrumpió antes de completar la respuesta.';
       contentEl.innerHTML = `<div class="error-inline">${escapeHTML(fallbackErr)}</div>`;
     }
 
@@ -918,7 +910,7 @@ async function handleSend() {
       errText =
         err && err.isServerResponse && err.message
           ? `Error del servidor (${err.statusCode || 'API'}): ${formatChatErrorMessage(err.message)}`
-          : 'Error de conexión con el motor Nova. Verifica tu red o la disponibilidad del servidor.';
+          : 'Error de conexión con Vekthor AI. Verifica tu red o intenta de nuevo en unos segundos.';
     }
     contentEl.innerHTML = `<div class="error-inline">${escapeHTML(errText)}</div>`;
   } finally {
@@ -933,7 +925,7 @@ async function handleSend() {
 const typewriterEl = $('typewriter-text');
 const WELCOME_PHRASES = [
   '¿Qué hay de nuevo hoy?',
-  'Bienvenido a Nova AI',
+  'Bienvenido a Vekthor AI',
   '¿En qué te puedo colaborar hoy?',
   '¿Qué vamos a crear hoy?',
   '¿Tienes alguna duda o idea?',
@@ -1192,8 +1184,8 @@ async function loadSessionHistory(sess) {
       entries.forEach((entry) => {
         renderUserMessage(entry.message);
         const { contentEl, copyResponseBtn } = createAssistantBubble({
-          initialProvider: entry.provider || 'Nova',
-          initialLatency: entry.latency_ms ?? null,
+          initialProvider: 'Vekthor AI',
+          initialLatency: null,
           isStatic: true,
         });
         const responseText = entry.response || '';
@@ -1212,6 +1204,7 @@ async function loadSessionHistory(sess) {
 
 // ── Health & Telemetry Polling ───────────────────────────────────────────────
 async function fetchHealth() {
+  if (!statusGemini && !healthGemini) return;
   try {
     const res = await apiFetch('/api/health');
     if (!res.ok) return;
@@ -1238,6 +1231,7 @@ function applyChannelState(topbarEl, drawerEl, isConfigured) {
 }
 
 async function fetchTelemetry() {
+  if (!telemetryDrawer || !barGemini) return;
   try {
     const res = await apiFetch('/api/telemetry');
     if (!res.ok) return;
@@ -1863,16 +1857,13 @@ if (settingsClearBtn) {
 
 // ── Boot Initialization ──────────────────────────────────────────────────────
 syncByokStatusUI();
-fetchHealth();
 fetchKnowledgeCount();
 startTypewriter();
 fetchSessions().then(() => {
   if (activeSessionId && !isSessionDeleted(activeSessionId)) {
-    const savedTitle = localStorage.getItem('nova_session_title') || 'Consulta anterior';
+    const savedTitle = localStorage.getItem('vekthor_session_title') || 'Consulta anterior';
     loadSessionHistory({ session_id: activeSessionId, title: savedTitle });
   } else {
     startNewChat();
   }
 });
-fetchTelemetry();
-setInterval(fetchTelemetry, 8000);

@@ -1,8 +1,7 @@
-# ✦ Nova AI — Multi-Provider Intelligence & Adaptive RAG Engine
+# ✦ Vekthor AI — Multi-Provider Intelligence & Adaptive RAG Engine
 
-> **Plataforma web de inteligencia artificial resiliente con enrutamiento multi-proveedor en tiempo real, persistencia distribuida en Turso (libSQL), arquitectura BYOK de costo $0, memoria semántica RAG y análisis multimodal.**
+> **Asistente web de inteligencia artificial resiliente con enrutamiento multi-proveedor en tiempo real, persistencia distribuida en Turso (libSQL), memoria semántica RAG y análisis multimodal.**
 
-[![Demo en Producción](https://img.shields.io/badge/Live%20Demo-Render-46E3B7.svg?style=flat&logo=render&logoColor=black)](https://nova-ai-xxk6.onrender.com/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.0-339933.svg?style=flat&logo=node.js&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6.svg?style=flat&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Express](https://img.shields.io/badge/Express-5.3-000000.svg?style=flat&logo=express&logoColor=white)](https://expressjs.com)
@@ -16,15 +15,13 @@
 
 ## 🎯 Descripción del Proyecto
 
-**Nova AI** es una plataforma web Full-Stack diseñada bajo principios de ingeniería de producción para resolver los tres puntos críticos de las aplicaciones LLM modernas: **disponibilidad ante fallos de cuota (429/503)**, **alucinaciones sin verificación web** y **dependencia económica de API keys centralizadas**.
+**Vekthor AI** es una plataforma web Full-Stack diseñada bajo principios de ingeniería de producción para resolver los puntos críticos de las aplicaciones LLM modernas: **disponibilidad ante fallos de cuota (429/503)**, **alucinaciones sin verificación web** y **experiencia limpia orientada al usuario final**.
 
-En lugar de acoplarse a un único modelo o proveedor, Nova AI actúa como un **plano de control inteligente** que:
-- Enruta tráfico en tiempo real mediante **Server-Sent Events (SSE)** con conmutación automática (*failover*) transparente y auditoría visible (**Proof of Routing**).
+En lugar de acoplarse a un único modelo o proveedor, Vekthor AI actúa como un **plano de control inteligente** que:
+- Enruta tráfico en tiempo real mediante **Server-Sent Events (SSE)** con conmutación automática (*failover*) transparente entre Gemini, Groq y OpenRouter.
 - Aplica una **capa crítica de verificación web y memoria evolutiva (RAG)** respaldada por embeddings vectoriales (`768d`), búsqueda léxica `FTS5` y un juez LLM secundario.
 - Soporta **análisis multimodal de imágenes** (hasta 5 MB en Base64) con política dedicada de reintentos exponenciales y fallback entre modelos de visión de Google.
-- Permite operación **100% gratuita (BYOK)** desde el navegador del usuario o con claves del servidor persistente (Render / Koyeb).
-
-🌐 **Instancia en producción:** [https://nova-ai-xxk6.onrender.com/](https://nova-ai-xxk6.onrender.com/)
+- Presenta una **interfaz Gravity Distortion Obsidian** limpia y directa, sin paneles técnicos intrusivos para el usuario final.
 
 ---
 
@@ -71,7 +68,7 @@ En lugar de acoplarse a un único modelo o proveedor, Nova AI actúa como un **p
 
 ### 1. Persistencia Distribuida en Turso (`@libsql/client`)
 - **Fuente única de verdad en la nube:** Toda la arquitectura migró de SQLite local y dependencias externas hacia **Turso (libSQL)** con ejecución totalmente asíncrona (`src/db.ts`, `src/memory.ts`, `src/knowledge.ts`).
-- **Aislamiento criptográfico de sesiones (`nova_sid`):** Cada usuario recibe una cookie `HttpOnly` firmada mediante HMAC-SHA256 (`SESSION_SECRET`) que protege el acceso a `chat_sessions`, `chat_messages` y memoria aprendida sin requerir registro previo.
+- **Aislamiento criptográfico de sesiones (`vekthor_sid`):** Cada usuario recibe una cookie `HttpOnly` firmada mediante HMAC-SHA256 (`SESSION_SECRET`) que protege el acceso a `chat_sessions`, `chat_messages` y memoria aprendida sin requerir registro previo.
 - **Índices y migraciones idempotentes:** El esquema aplica índices compuestos (`idx_chat_sessions_user_updated`, `idx_chat_messages_user_session`, `idx_chat_messages_composite`, `idx_knowledge_scope_user`) y soporte de fallback automático a `:memory:` cuando se ejecuta en entornos locales sin credenciales Turso.
 - **Integridad de streaming:** Los turnos conversacionales se almacenan en Turso inmediatamente después de cerrar exitosamente el stream SSE, evitando escrituras parciales o inconsistentes.
 
@@ -124,16 +121,16 @@ npm install
 ```
 
 ### 2. Configurar Turso en la nube (opcional en desarrollo local)
-Si no configuras `TURSO_DATABASE_URL`, Nova AI arranca automáticamente en modo `:memory:` para desarrollo rápido. Para habilitar persistencia real en Turso:
+Si no configuras `TURSO_DATABASE_URL`, Vekthor AI arranca automáticamente en modo `:memory:` para desarrollo rápido. Para habilitar persistencia real en Turso:
 
 ```bash
 # 1. Autenticarse y crear base de datos
 turso auth login
-turso db create nova-ai-prod
+turso db create vekthor-ai-prod
 
 # 2. Obtener URL y token de acceso
-turso db show nova-ai-prod --url
-turso db tokens create nova-ai-prod
+turso db show vekthor-ai-prod --url
+turso db tokens create vekthor-ai-prod
 ```
 
 ### 3. Configurar variables de entorno
@@ -147,7 +144,7 @@ Edita `.env` según tu entorno:
 |---|---|---|
 | `TURSO_DATABASE_URL` | Producción | URL `libsql://...` de tu base de datos en Turso |
 | `TURSO_AUTH_TOKEN` | Producción | Token de autenticación de Turso |
-| `SESSION_SECRET` | Recomendada | Secreto aleatorio para firmar cookies `nova_sid` (HMAC-SHA256) |
+| `SESSION_SECRET` | Recomendada | Secreto aleatorio para firmar cookies `vekthor_sid` (HMAC-SHA256) |
 | `GEMINI_API_KEY` | Opcional (BYOK) | Clave de Google AI Studio (visión, embeddings y chat) |
 | `GROQ_API_KEY` | Opcional (BYOK) | Clave de Groq (fallback ultra-rápido y LLM Judge) |
 | `OPENROUTER_API_KEY` | Opcional (BYOK) | Clave de OpenRouter (canal primario de texto/código `:free`) |
@@ -224,7 +221,7 @@ Nova.ai/
 
 ¿Quieres probar una arquitectura multi-agente en producción sin gastar un centavo en infraestructura?
 
-1. **Pruébalo en vivo:** Entra a [**Nova AI en Render**](https://nova-ai-xxk6.onrender.com/), abre **Ajustes (BYOK)** en la barra lateral, pega tus claves gratuitas de Gemini / Groq / OpenRouter y analiza imágenes, snippets de código o consultas web verificadas en tiempo real.
+1. **Pruébalo en vivo:** Interactúa con **Vekthor AI** analizando imágenes, snippets de código o consultas web verificadas en tiempo real con memoria adaptativa.
 2. **Haz Fork y ⭐ Star:** Si esta arquitectura te sirve como base para tu portafolio o tus proyectos de IA, deja una **estrella en GitHub** y haz fork del repositorio para experimentar tus propias reglas de enrutamiento.
 3. **Pull Requests bienvenidos:** ¿Quieres añadir soporte para nuevos proveedores, exportadores de conversaciones o métricas avanzadas? Abre un *Issue* o envía un *PR*.
 

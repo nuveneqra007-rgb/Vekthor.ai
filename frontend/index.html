@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Nova AI — Plataforma de inteligencia multi-proveedor con enrutamiento resiliente en tiempo real.">
-  <title>Nova AI — Multi-Provider Intelligence Engine</title>
+  <meta name="description" content="Vekthor AI — Asistente de inteligencia artificial rápido y preciso con memoria adaptativa.">
+  <title>Vekthor AI — Inteligencia Artificial</title>
 
   <!-- Favicon & Brand Icons -->
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -28,12 +28,12 @@
     <!-- ── Sidebar Izquierdo (Historial Real + Búsqueda) ──────────────────── -->
     <aside class="sidebar" id="sidebar" aria-label="Navegación e historial de conversaciones">
       <div class="sidebar-header">
-        <a href="/" class="brand-lockup" aria-label="Nova AI inicio">
+        <a href="/" class="brand-lockup" aria-label="Vekthor AI inicio">
           <svg class="brand-mark" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <rect x="2" y="2" width="20" height="20" rx="5" stroke="currentColor" stroke-width="1.75"/>
             <path d="M12 6.5L13.6 10.4L17.5 12L13.6 13.6L12 17.5L10.4 13.6L6.5 12L10.4 10.4L12 6.5Z" fill="currentColor"/>
           </svg>
-          <span class="brand-name">Nova AI</span>
+          <span class="brand-name">Vekthor AI</span>
         </a>
         <button class="icon-btn mobile-only" id="sidebar-close-btn" type="button" aria-label="Cerrar barra lateral">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -97,28 +97,11 @@
           </span>
           <span class="memory-count-num" id="memory-count-num">0</span>
         </button>
-
-        <button
-          class="memory-open-btn"
-          id="settings-open-btn"
-          type="button"
-          aria-haspopup="dialog"
-          aria-controls="settings-modal"
-        >
-          <span class="memory-open-label">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-            </svg>
-            <span>Ajustes</span>
-          </span>
-          <span class="memory-count-num" id="byok-active-count">BYOK</span>
-        </button>
       </div>
 
       <div class="sidebar-footer">
-        <span>Nova AI</span>
-        <span>Multi-Router</span>
+        <span>Vekthor AI</span>
+        <span>Asistente IA</span>
       </div>
     </aside>
 
@@ -131,7 +114,7 @@
           <button class="icon-btn mobile-only" id="menu-toggle-btn" type="button" aria-label="Abrir historial">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
-          <div class="topbar-logo" aria-hidden="true" title="Nova AI">
+          <div class="topbar-logo" aria-hidden="true" title="Vekthor AI">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
               <rect x="2" y="2" width="20" height="20" rx="5" stroke="currentColor" stroke-width="1.6" class="topbar-logo-border"/>
               <path d="M12 6.5L13.6 10.4L17.5 12L13.6 13.6L12 17.5L10.4 13.6L6.5 12L10.4 10.4L12 6.5Z" fill="#c084fc"/>
@@ -145,29 +128,6 @@
             </svg>
           </button>
         </div>
-
-        <div class="topbar-zone-center" id="channel-readiness" aria-live="polite">
-          <span class="channel-text" id="status-gemini">Gemini</span>
-          <span class="meta-sep" aria-hidden="true">·</span>
-          <span class="channel-text" id="status-groq">Groq</span>
-          <span class="meta-sep" aria-hidden="true">·</span>
-          <span class="channel-text" id="status-openrouter">OpenRouter</span>
-        </div>
-
-        <div class="topbar-zone-right">
-          <button
-            class="telemetry-toggle-btn"
-            id="telemetry-toggle-btn"
-            type="button"
-            aria-expanded="false"
-            aria-controls="telemetry-drawer"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-            </svg>
-            <span>Telemetría</span>
-          </button>
-        </div>
       </header>
 
       <!-- Contenedor de Mensajes -->
@@ -175,10 +135,10 @@
         <div class="messages-wrapper" id="messages-wrapper">
 
           <!-- Welcome Hero (Vista limpia y minimalista) -->
-          <section class="welcome-hero" id="welcome-hero" aria-label="Bienvenida a Nova AI">
+          <section class="welcome-hero" id="welcome-hero" aria-label="Bienvenida a Vekthor AI">
             <div class="hero-brand-badge" aria-hidden="true">
               <span class="hero-sparkle">✦</span>
-              <span class="hero-brand-name">Nova AI</span>
+              <span class="hero-brand-name">Vekthor AI</span>
             </div>
             <h1 class="welcome-title typewriter-container">
               <span id="typewriter-text"></span><span class="typewriter-cursor" aria-hidden="true"></span>
@@ -203,19 +163,19 @@
               </svg>
             </button>
 
-            <label class="sr-only" for="mode-selector">Modo de enrutamiento</label>
-            <select class="mode-selector" id="mode-selector" title="Modo de enrutamiento">
-              <option value="auto">Auto Router</option>
-              <option value="reasoning">Razonamiento · Gemini</option>
-              <option value="speed">Velocidad · Groq</option>
-              <option value="code">Código · OpenRouter</option>
+            <label class="sr-only" for="mode-selector">Modo de respuesta</label>
+            <select class="mode-selector" id="mode-selector" title="Modo de respuesta">
+              <option value="auto">Automático</option>
+              <option value="reasoning">Razonamiento</option>
+              <option value="speed">Rápido</option>
+              <option value="code">Código</option>
             </select>
 
             <label class="sr-only" for="chat-textarea">Instrucción</label>
             <textarea
               class="chat-textarea"
               id="chat-textarea"
-              placeholder="Escribe tu consulta técnica..."
+              placeholder="Pregúntale algo a Vekthor AI..."
               rows="1"
               maxlength="4000"
             ></textarea>
@@ -231,83 +191,6 @@
         </div>
       </footer>
     </main>
-
-    <!-- ── Drawer Derecho Colapsable (Telemetría de Red) ───────────────────── -->
-    <aside class="telemetry-drawer" id="telemetry-drawer" aria-label="Panel de telemetría de red" aria-hidden="true">
-      <div class="telemetry-header">
-        <span class="telemetry-title">Telemetría de red</span>
-        <button class="icon-btn" id="telemetry-close-btn" type="button" aria-label="Cerrar panel de telemetría">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-
-      <div class="telemetry-content">
-        <!-- Estado real de proveedores -->
-        <section class="telemetry-section">
-          <h2 class="metric-title">Canales configurados</h2>
-          <div class="provider-health-list" id="provider-health-list">
-            <div class="health-row">
-              <span class="health-name">Google Gemini</span>
-              <span class="health-state" id="health-gemini">Verificando</span>
-            </div>
-            <div class="health-row">
-              <span class="health-name">Groq Inference</span>
-              <span class="health-state" id="health-groq">Verificando</span>
-            </div>
-            <div class="health-row">
-              <span class="health-name">OpenRouter</span>
-              <span class="health-state" id="health-openrouter">Verificando</span>
-            </div>
-          </div>
-        </section>
-
-        <!-- Distribución de Tráfico -->
-        <section class="telemetry-section">
-          <h2 class="metric-title">Distribución de enrutamiento</h2>
-          <div class="dist-bar" aria-hidden="true">
-            <div class="dist-seg gemini" id="bar-gemini"></div>
-            <div class="dist-seg groq" id="bar-groq"></div>
-            <div class="dist-seg router" id="bar-router"></div>
-          </div>
-          <div class="dist-legend">
-            <span class="legend-item gemini" id="txt-gemini">Gemini 0%</span>
-            <span class="legend-item groq" id="txt-groq">Groq 0%</span>
-            <span class="legend-item router" id="txt-router">Router 0%</span>
-          </div>
-        </section>
-
-        <!-- Métricas Globales y Latencia -->
-        <section class="telemetry-section">
-          <h2 class="metric-title">Métricas de ejecución</h2>
-          <div class="metrics-grid">
-            <div class="metric-cell">
-              <span class="metric-label">Solicitudes</span>
-              <strong class="metric-value" id="metric-requests">0</strong>
-            </div>
-            <div class="metric-cell">
-              <span class="metric-label">Failovers auto</span>
-              <strong class="metric-value warn" id="metric-failovers">0</strong>
-            </div>
-            <div class="metric-cell">
-              <span class="metric-label">Media Gemini</span>
-              <strong class="metric-value" id="metric-lat-gemini">0 ms</strong>
-            </div>
-            <div class="metric-cell">
-              <span class="metric-label">Media Groq</span>
-              <strong class="metric-value" id="metric-lat-groq">0 ms</strong>
-            </div>
-          </div>
-        </section>
-
-        <!-- Registro de Eventos en Vivo -->
-        <section class="telemetry-section telemetry-events-section">
-          <h2 class="metric-title">Registro de conmutaciones</h2>
-          <div class="event-feed" id="event-feed">
-            <div class="event-empty">Sin eventos registrados aún.</div>
-          </div>
-        </section>
-      </div>
-    </aside>
 
     <!-- ── Modal Discreto: Gestor de Memoria Aprendida ───────────────────── -->
     <div class="knowledge-modal-backdrop" id="knowledge-modal-backdrop" hidden>
@@ -372,112 +255,6 @@
             </div>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- ── Modal Discreto: Ajustes BYOK (Claves en Navegador) ─────────────── -->
-    <div class="knowledge-modal-backdrop" id="settings-modal-backdrop" hidden>
-      <div
-        class="knowledge-modal settings-modal"
-        id="settings-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-modal-title"
-      >
-        <div class="knowledge-modal-header">
-          <div class="knowledge-modal-heading">
-            <h2 class="knowledge-modal-title" id="settings-modal-title">Ajustes de API (BYOK)</h2>
-            <span class="knowledge-summary-meta">Almacenamiento local</span>
-          </div>
-          <button
-            class="icon-btn"
-            id="settings-close-btn"
-            type="button"
-            aria-label="Cerrar ajustes de API"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
-        </div>
-
-        <form class="settings-form" id="settings-form">
-          <p class="settings-notice">
-            Tus claves se guardan únicamente en el <code>localStorage</code> de este navegador y se envían por petición mediante cabeceras HTTP. Nunca se almacenan en la base de datos ni en los logs del servidor.
-          </p>
-
-          <div class="settings-field">
-            <div class="settings-label-row">
-              <label class="settings-label" for="byok-gemini-input">GEMINI_API_KEY</label>
-              <span class="settings-key-status" id="byok-gemini-status">Usando servidor / Sin clave</span>
-            </div>
-            <div class="settings-input-row">
-              <input
-                type="password"
-                class="settings-input"
-                id="byok-gemini-input"
-                placeholder="AIza..."
-                autocomplete="off"
-                spellcheck="false"
-              >
-              <button
-                type="button"
-                class="settings-toggle-vis-btn"
-                data-target="byok-gemini-input"
-                aria-label="Mostrar u ocultar GEMINI_API_KEY"
-              >Ver</button>
-            </div>
-          </div>
-
-          <div class="settings-field">
-            <div class="settings-label-row">
-              <label class="settings-label" for="byok-groq-input">GROQ_API_KEY</label>
-              <span class="settings-key-status" id="byok-groq-status">Usando servidor / Sin clave</span>
-            </div>
-            <div class="settings-input-row">
-              <input
-                type="password"
-                class="settings-input"
-                id="byok-groq-input"
-                placeholder="gsk_..."
-                autocomplete="off"
-                spellcheck="false"
-              >
-              <button
-                type="button"
-                class="settings-toggle-vis-btn"
-                data-target="byok-groq-input"
-                aria-label="Mostrar u ocultar GROQ_API_KEY"
-              >Ver</button>
-            </div>
-          </div>
-
-          <div class="settings-field">
-            <div class="settings-label-row">
-              <label class="settings-label" for="byok-openrouter-input">OPENROUTER_API_KEY</label>
-              <span class="settings-key-status" id="byok-openrouter-status">Usando servidor / Sin clave</span>
-            </div>
-            <div class="settings-input-row">
-              <input
-                type="password"
-                class="settings-input"
-                id="byok-openrouter-input"
-                placeholder="sk-or-v1-..."
-                autocomplete="off"
-                spellcheck="false"
-              >
-              <button
-                type="button"
-                class="settings-toggle-vis-btn"
-                data-target="byok-openrouter-input"
-                aria-label="Mostrar u ocultar OPENROUTER_API_KEY"
-              >Ver</button>
-            </div>
-          </div>
-
-          <div class="knowledge-modal-footer settings-footer">
-            <button class="knowledge-clear-btn" id="settings-clear-btn" type="button">Limpiar claves</button>
-            <button class="settings-save-btn" id="settings-save-btn" type="submit">Guardar ajustes</button>
-          </div>
-        </form>
       </div>
     </div>
 
