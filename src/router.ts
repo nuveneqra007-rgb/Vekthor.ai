@@ -359,7 +359,7 @@ async function* callOpenRouter(params: {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
-          'HTTP-Referer': process.env.APP_URL || 'https://vekthor-ai.vercel.app',
+          'HTTP-Referer': process.env.APP_URL || 'https://vekthorai.vercel.app',
           'X-Title': 'Vekthor AI',
           'Content-Type': 'application/json',
         },

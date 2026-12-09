@@ -41,6 +41,7 @@ app.use((_req, res, next) => {
 
 // ── CORS Estricto ─────────────────────────────────────────────────────────────
 const allowedOrigins = new Set<string>([
+  'https://vekthorai.vercel.app',
   'https://vekthor-ai.vercel.app',
   'https://novaai-bay.vercel.app',
   'https://nova-ai.vercel.app',
@@ -572,6 +573,19 @@ apiRouter.use(
   }
 );
 
+const dbReadyPromise = Promise.all([initDb(), initKnowledgeDb()]).catch((err) => {
+  console.error(
+    '[Startup] Error inicializando esquema Turso/libSQL:',
+    err instanceof Error ? err.message : err
+  );
+});
+
+// Garantizar inicialización de Turso antes del primer request en Serverless
+app.use('/api', async (_req, _res, next) => {
+  await dbReadyPromise;
+  next();
+});
+
 // Montar API únicamente bajo /api
 app.use('/api', apiRouter);
 
@@ -587,13 +601,6 @@ app.use(express.static(publicDir));
 
 app.get('/', (_req, res) => {
   res.sendFile(path.join(frontendDir, 'index.html'));
-});
-
-Promise.all([initDb(), initKnowledgeDb()]).catch((err) => {
-  console.error(
-    '[Startup] Error inicializando esquema Turso/libSQL:',
-    err instanceof Error ? err.message : err
-  );
 });
 
 if (!process.env.VERCEL) {
