@@ -2287,3 +2287,181 @@ html, body {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* ==============================================================================
+   GRAVITY DISTORTION OBSIDIAN THEME LAYER (NOVA AI)
+   ============================================================================== */
+:root {
+  --bg-canvas: #030305;
+  --bg-surface: rgba(8, 9, 12, 0.84);
+  --bg-elevated: rgba(18, 19, 24, 0.88);
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.22);
+}
+
+.app-shell {
+  background: #030305;
+}
+
+.sidebar {
+  background: rgba(7, 8, 11, 0.82);
+  backdrop-filter: blur(18px);
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.chat-viewport {
+  position: relative;
+  background: #030305;
+  isolation: isolate;
+}
+
+.gravity-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.chat-topbar,
+.messages-container,
+.input-dock {
+  position: relative;
+  z-index: 2;
+}
+
+.chat-topbar {
+  background: linear-gradient(180deg, rgba(3, 3, 5, 0.86) 0%, rgba(3, 3, 5, 0.32) 100%);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Welcome State: Center Typewriter Hero + Luminous Pill Prompt in Gravity Lens */
+.chat-viewport.is-welcome .messages-container {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding-bottom: 18px;
+}
+
+.chat-viewport.is-welcome .messages-wrapper {
+  width: 100%;
+  margin: 0 auto;
+}
+
+.chat-viewport.is-welcome .welcome-hero {
+  padding: 0 16px 6px;
+  min-height: 0;
+  margin: 0 auto;
+}
+
+.chat-viewport.is-welcome .hero-brand-badge {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+}
+
+.chat-viewport.is-welcome .welcome-title {
+  font-size: clamp(2rem, 4.2vw, 3.25rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  background: linear-gradient(180deg, #FFFFFF 0%, rgba(255, 255, 255, 0.78) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.chat-viewport.is-welcome .input-dock {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  padding-top: 14px;
+  background: transparent;
+  border-top: none;
+}
+
+/* Luminous Obsidian Pill Prompt Container */
+.input-dock {
+  background: linear-gradient(180deg, rgba(3, 3, 5, 0) 0%, rgba(3, 3, 5, 0.90) 48%);
+  border-top: none;
+}
+
+.input-container {
+  max-width: 740px;
+  width: 100%;
+  border-radius: 28px;
+  background: rgba(9, 10, 13, 0.90);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 0 64px -12px rgba(255, 255, 255, 0.16),
+    0 24px 60px -16px rgba(0, 0, 0, 0.95);
+  padding: 10px 14px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.input-container:focus-within {
+  border-color: rgba(255, 255, 255, 0.42);
+  box-shadow:
+    0 0 78px -10px rgba(255, 255, 255, 0.24),
+    0 26px 64px -16px rgba(0, 0, 0, 0.96);
+}
+
+.input-row {
+  gap: 10px;
+}
+
+.mode-selector {
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 6px 12px;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.send-btn {
+  border-radius: 999px;
+  background: #FFFFFF;
+  color: #050507;
+  font-weight: 600;
+  padding: 0 16px;
+  height: 36px;
+}
+
+.send-btn:hover:not(:disabled) {
+  background: #E8E8EC;
+}
+
+.send-btn:disabled {
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.42);
+}
+
+/* Active Chat Message Bubbles over calm deep-space starfield */
+.message.assistant .message-content {
+  background: rgba(11, 12, 16, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  backdrop-filter: blur(12px);
+  border-radius: 16px;
+  padding: 14px 18px;
+}
+
+.telemetry-drawer {
+  background: rgba(7, 8, 11, 0.92);
+  backdrop-filter: blur(18px);
+  border-left: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+@media (max-width: 768px) {
+  .chat-viewport.is-welcome .messages-container {
+    padding-bottom: 12px;
+  }
+  .input-container {
+    border-radius: 22px;
+    padding: 8px 10px;
+  }
+}
