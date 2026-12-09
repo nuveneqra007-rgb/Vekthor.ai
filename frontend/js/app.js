@@ -9,6 +9,7 @@ const sidebar = $('sidebar');
 const drawerBackdrop = $('drawer-backdrop');
 const menuToggleBtn = $('menu-toggle-btn');
 const sidebarCloseBtn = $('sidebar-close-btn');
+const sidebarCollapseBtn = $('sidebar-collapse-btn');
 const newChatBtn = $('new-chat-btn');
 const sessionSearchInput = $('session-search');
 const historyList = $('history-list');
@@ -215,6 +216,43 @@ function setSidebarOpen(open) {
   syncBackdrop();
 }
 
+function setSidebarCollapsed(collapsed) {
+  if (!sidebar) return;
+  sidebar.classList.toggle('is-collapsed', collapsed);
+  if (sidebarCollapseBtn) {
+    sidebarCollapseBtn.setAttribute('aria-expanded', String(!collapsed));
+  }
+  try {
+    localStorage.setItem('vekthor_sidebar_expanded', collapsed ? '0' : '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+if (sidebarCollapseBtn && sidebar) {
+  try {
+    const savedExpanded = localStorage.getItem('vekthor_sidebar_expanded') === '1';
+    setSidebarCollapsed(!savedExpanded);
+  } catch {
+    setSidebarCollapsed(true);
+  }
+  sidebarCollapseBtn.addEventListener('click', () => {
+    setSidebarCollapsed(!sidebar.classList.contains('is-collapsed'));
+  });
+}
+
+if (sessionSearchInput && sidebar) {
+  const searchWrap = sessionSearchInput.closest('.session-search-wrap');
+  if (searchWrap) {
+    searchWrap.addEventListener('click', () => {
+      if (window.innerWidth > 768 && sidebar.classList.contains('is-collapsed')) {
+        setSidebarCollapsed(false);
+        setTimeout(() => sessionSearchInput.focus(), 180);
+      }
+    });
+  }
+}
+
 if (telemetryToggleBtn && telemetryDrawer) {
   telemetryToggleBtn.addEventListener('click', () => {
     const next = !telemetryDrawer.classList.contains('open');
@@ -235,6 +273,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     if (window.innerWidth <= 768) setSidebarOpen(true);
+    else if (sidebar && sidebar.classList.contains('is-collapsed')) setSidebarCollapsed(false);
     sessionSearchInput.focus();
   } else if (e.key === 'Escape') {
     if (typeof settingsModalBackdrop !== 'undefined' && settingsModalBackdrop && !settingsModalBackdrop.hidden) {
@@ -532,6 +571,11 @@ function createAssistantBubble({ initialProvider = 'Pensando…', initialLatency
   const metaLeft = document.createElement('div');
   metaLeft.className = 'routing-meta-left';
 
+  const sparkEl = document.createElement('span');
+  sparkEl.className = 'ai-spark-badge';
+  sparkEl.setAttribute('aria-hidden', 'true');
+  sparkEl.textContent = '✦';
+
   const providerEl = document.createElement('span');
   providerEl.className = 'routing-provider';
   providerEl.textContent = isStatic ? 'Vekthor AI' : initialProvider;
@@ -540,6 +584,7 @@ function createAssistantBubble({ initialProvider = 'Pensando…', initialLatency
   latencyEl.className = 'routing-latency';
   latencyEl.textContent = '';
 
+  metaLeft.appendChild(sparkEl);
   metaLeft.appendChild(providerEl);
   metaLeft.appendChild(latencyEl);
 

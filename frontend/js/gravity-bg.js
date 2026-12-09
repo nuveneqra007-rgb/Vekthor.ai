@@ -1,5 +1,5 @@
 // ==============================================================================
-// VEKTHOR AI — GRAVITY DISTORTION STARFIELD & WELCOME CENTERING CONTROLLER
+// VEKTHOR AI — VÓRTICE VEKTHOR ORBIT & WELCOME CENTERING CONTROLLER
 // Lightweight 60fps 2D Canvas (zero WebGL overhead, pauses off-tab)
 // ==============================================================================
 (function () {
@@ -7,6 +7,7 @@
   const viewport = document.querySelector('.chat-viewport');
   const welcomeHero = document.getElementById('welcome-hero');
   const inputContainer = document.querySelector('.input-container');
+  const chatTextarea = document.getElementById('chat-textarea');
 
   if (!canvas || !viewport) return;
   const ctx = canvas.getContext('2d');
@@ -18,8 +19,15 @@
   let H = 0;
   let isWelcome = true;
   let lensStrength = 1;
+  let typingBoost = 0;
   let rafId = 0;
   let visible = document.visibilityState === 'visible';
+
+  if (chatTextarea) {
+    chatTextarea.addEventListener('input', () => {
+      typingBoost = 1;
+    });
+  }
 
   function syncWelcomeState() {
     if (!welcomeHero) {
@@ -50,23 +58,27 @@
   resize();
   syncWelcomeState();
 
-  const STARS = Array.from({ length: 165 }, () => ({
+  const STARS = Array.from({ length: 160 }, () => ({
     x: Math.random(),
     y: Math.random(),
-    r: 0.6 + Math.random() * 1.35,
-    a: 0.22 + Math.random() * 0.62,
+    r: 0.5 + Math.random() * 1.3,
+    a: 0.14 + Math.random() * 0.48,
     tw: Math.random() * Math.PI * 2,
-    sp: 0.008 + Math.random() * 0.016,
+    sp: 0.008 + Math.random() * 0.015,
   }));
 
-  const STREAKS = Array.from({ length: 135 }, () => ({
-    angle: Math.random() * Math.PI * 2,
-    ring: Math.random(),
-    speed: 0.0028 + Math.random() * 0.0055,
-    len: 0.06 + Math.random() * 0.14,
-    width: 0.75 + Math.random() * 1.45,
-    alpha: 0.16 + Math.random() * 0.56,
-  }));
+  const STREAKS = Array.from({ length: 165 }, (_, i) => {
+    const ring = Math.random();
+    return {
+      angle: Math.random() * Math.PI * 2,
+      ring,
+      speed: (0.0036 + (1 - ring) * 0.0052) * (i % 5 === 0 ? -0.7 : 1),
+      arcLen: 0.055 + (1 - ring) * 0.14 + Math.random() * 0.05,
+      width: 0.7 + (1 - ring) * 1.15,
+      alpha: 0.16 + (1 - ring) * 0.52,
+      violet: i % 4 === 0,
+    };
+  });
 
   function render() {
     rafId = 0;
@@ -74,12 +86,23 @@
 
     const targetLens = isWelcome ? 1 : 0;
     lensStrength += (targetLens - lensStrength) * 0.08;
+    typingBoost *= 0.94;
 
-    ctx.fillStyle = '#030305';
+    ctx.fillStyle = '#030306';
     ctx.fillRect(0, 0, W, H);
 
+    // Subtle bottom violet ambiance in active chat mode
+    if (lensStrength < 0.95) {
+      const chatGlowAlpha = 0.055 * (1 - lensStrength);
+      const bottomGrad = ctx.createRadialGradient(W * 0.5, H, 36, W * 0.5, H, Math.min(540, W * 0.65));
+      bottomGrad.addColorStop(0, `rgba(139, 92, 246, ${chatGlowAlpha.toFixed(3)})`);
+      bottomGrad.addColorStop(1, 'rgba(3, 3, 6, 0)');
+      ctx.fillStyle = bottomGrad;
+      ctx.fillRect(0, 0, W, H);
+    }
+
     // Ambient deep-space starfield
-    const starDim = 0.42 + lensStrength * 0.58;
+    const starDim = 0.36 + lensStrength * 0.64;
     for (let i = 0; i < STARS.length; i++) {
       const s = STARS[i];
       if (!reducedMotion) s.tw += s.sp;
@@ -90,12 +113,12 @@
       ctx.fill();
     }
 
-    // Swirling gravitational distortion around the live prompt pill
+    // Vórtice Vekthor: tilted counter-rotating elliptical vortex around prompt capsule
     if (lensStrength > 0.015) {
       let cx = W * 0.5;
       let cy = H * 0.54;
-      let baseRx = Math.min(410, W * 0.44);
-      let baseRy = 76;
+      let baseRx = Math.min(390, W * 0.44);
+      let baseRy = 86;
 
       if (inputContainer) {
         const vpRect = viewport.getBoundingClientRect();
@@ -103,44 +126,51 @@
         if (boxRect.width > 0 && boxRect.height > 0) {
           cx = boxRect.left - vpRect.left + boxRect.width * 0.5;
           cy = boxRect.top - vpRect.top + boxRect.height * 0.5;
-          baseRx = boxRect.width * 0.54;
-          baseRy = Math.max(58, boxRect.height * 0.76);
+          baseRx = Math.max(190, boxRect.width * 0.55);
+          baseRy = Math.max(76, boxRect.height * 1.45);
         }
       }
 
-      const grad = ctx.createRadialGradient(cx, cy, baseRy * 0.45, cx, cy, baseRx * 1.32);
-      grad.addColorStop(0, `rgba(255,255,255,${(0.10 * lensStrength).toFixed(3)})`);
-      grad.addColorStop(0.45, `rgba(210,220,235,${(0.045 * lensStrength).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(3,3,5,0)');
+      // Subtle violet-indigo vector aura
+      const grad = ctx.createRadialGradient(cx, cy, baseRy * 0.38, cx, cy, baseRx * 1.48);
+      grad.addColorStop(0, `rgba(167, 139, 250, ${(0.13 * lensStrength).toFixed(3)})`);
+      grad.addColorStop(0.45, `rgba(99, 102, 241, ${(0.045 * lensStrength).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(3, 3, 6, 0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, W, H);
 
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.12); // -7 deg Vekthor axis tilt
+
+      const boost = 1 + typingBoost * 1.75;
       for (let i = 0; i < STREAKS.length; i++) {
         const st = STREAKS[i];
-        if (!reducedMotion) st.angle += st.speed;
-        const rx = baseRx + st.ring * Math.min(160, W * 0.16);
-        const ry = baseRy + st.ring * 120;
-        const a0 = st.angle;
-        const a1 = st.angle + st.len;
+        if (!reducedMotion) st.angle += st.speed * boost;
+
+        const rx = baseRx * (0.98 + st.ring * 0.92);
+        const ry = baseRy * (1.02 + st.ring * 1.52);
+        const steps = 8;
 
         ctx.beginPath();
-        const steps = 6;
         for (let k = 0; k <= steps; k++) {
-          const a = a0 + (a1 - a0) * (k / steps);
-          const ca = Math.cos(a);
-          const sa = Math.sin(a);
-          const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.72) * rx;
-          const sy = Math.sign(sa) * Math.pow(Math.abs(sa), 0.78) * ry;
-          if (k === 0) ctx.moveTo(cx + sx, cy + sy);
-          else ctx.lineTo(cx + sx, cy + sy);
+          const a = st.angle - (st.arcLen * boost * k) / steps;
+          const sx = Math.cos(a) * rx;
+          const sy = Math.sin(a) * ry;
+          if (k === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
         }
 
-        const fade = (1 - st.ring * 0.65) * st.alpha * lensStrength;
-        ctx.strokeStyle = `rgba(255,255,255,${fade.toFixed(3)})`;
+        const fade = Math.min(0.88, st.alpha * (1 + typingBoost * 0.35)) * lensStrength;
+        ctx.strokeStyle = st.violet
+          ? `rgba(196, 181, 253, ${fade.toFixed(3)})`
+          : `rgba(255, 255, 255, ${fade.toFixed(3)})`;
         ctx.lineWidth = st.width;
         ctx.lineCap = 'round';
         ctx.stroke();
       }
+
+      ctx.restore();
     }
 
     if (!reducedMotion) {

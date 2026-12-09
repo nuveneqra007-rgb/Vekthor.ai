@@ -2290,29 +2290,113 @@ html, body {
 
 
 /* ==============================================================================
-   GRAVITY DISTORTION OBSIDIAN THEME LAYER (VEKTHOR AI)
+   VÓRTICE VEKTHOR + COLLAPSIBLE 56PX RAIL + EDITORIAL FLOTANTE CHAT LAYER
    ============================================================================== */
 :root {
-  --bg-canvas: #030305;
-  --bg-surface: rgba(8, 9, 12, 0.84);
-  --bg-elevated: rgba(18, 19, 24, 0.88);
-  --border-subtle: rgba(255, 255, 255, 0.10);
-  --border-strong: rgba(255, 255, 255, 0.22);
+  --bg-canvas: #030306;
+  --bg-surface: rgba(8, 8, 13, 0.85);
+  --bg-elevated: rgba(16, 16, 24, 0.88);
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.20);
 }
 
 .app-shell {
-  background: #030305;
+  background: #030306;
 }
 
 .sidebar {
-  background: rgba(7, 8, 11, 0.82);
-  backdrop-filter: blur(18px);
-  border-right: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(8, 8, 13, 0.85);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    min-width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar-header {
+  gap: 8px;
+}
+
+.sidebar-collapse-btn {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.sidebar-collapse-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Desktop Collapsible 56px Slim Rail */
+@media (min-width: 769px) {
+  .sidebar.is-collapsed {
+    width: 56px;
+    min-width: 56px;
+  }
+
+  .sidebar.is-collapsed .sidebar-header {
+    padding: 0;
+    justify-content: center;
+  }
+
+  .sidebar.is-collapsed .brand-lockup,
+  .sidebar.is-collapsed .new-chat-btn span,
+  .sidebar.is-collapsed .session-search-input,
+  .sidebar.is-collapsed .kbd-hint,
+  .sidebar.is-collapsed .sidebar-content,
+  .sidebar.is-collapsed .sidebar-footer {
+    display: none;
+  }
+
+  .sidebar.is-collapsed .sidebar-actions {
+    padding: 12px 10px;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .sidebar.is-collapsed .new-chat-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 10px;
+  }
+
+  .sidebar.is-collapsed .session-search-wrap {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    border-radius: 10px;
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .sidebar.is-collapsed .session-search-wrap:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .sidebar.is-collapsed .session-search-wrap .search-icon {
+    position: static;
+    transform: none;
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .sidebar-collapse-btn {
+    display: none;
+  }
 }
 
 .chat-viewport {
   position: relative;
-  background: #030305;
+  background: #030306;
   isolation: isolate;
 }
 
@@ -2333,12 +2417,13 @@ html, body {
 }
 
 .chat-topbar {
-  background: linear-gradient(180deg, rgba(3, 3, 5, 0.86) 0%, rgba(3, 3, 5, 0.32) 100%);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, rgba(3, 3, 6, 0.84) 0%, rgba(3, 3, 6, 0) 100%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: none;
 }
 
-/* Welcome State: Center Typewriter Hero + Luminous Pill Prompt in Gravity Lens */
+/* Welcome State: Center Typewriter Hero + Vórtice Vekthor Pill Prompt */
 .chat-viewport.is-welcome .messages-container {
   flex: 1 1 auto;
   display: flex;
@@ -2359,16 +2444,16 @@ html, body {
 }
 
 .chat-viewport.is-welcome .hero-brand-badge {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   backdrop-filter: blur(10px);
 }
 
 .chat-viewport.is-welcome .welcome-title {
-  font-size: clamp(2rem, 4.2vw, 3.25rem);
+  font-size: clamp(2rem, 4.3vw, 3.25rem);
   font-weight: 700;
   letter-spacing: -0.04em;
-  background: linear-gradient(180deg, #FFFFFF 0%, rgba(255, 255, 255, 0.78) 100%);
+  background: linear-gradient(180deg, #FFFFFF 0%, rgba(255, 255, 255, 0.80) 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
@@ -2384,31 +2469,32 @@ html, body {
   border-top: none;
 }
 
-/* Luminous Obsidian Pill Prompt Container */
+/* Floating Violet-Aura Obsidian Prompt Capsule */
 .input-dock {
-  background: linear-gradient(180deg, rgba(3, 3, 5, 0) 0%, rgba(3, 3, 5, 0.90) 48%);
+  background: linear-gradient(180deg, rgba(3, 3, 6, 0) 0%, rgba(3, 3, 6, 0.92) 52%);
   border-top: none;
 }
 
 .input-container {
   max-width: 740px;
   width: 100%;
-  border-radius: 28px;
-  background: rgba(9, 10, 13, 0.90);
-  backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 26px;
+  background: rgba(9, 9, 15, 0.92);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(192, 132, 252, 0.24);
   box-shadow:
-    0 0 64px -12px rgba(255, 255, 255, 0.16),
-    0 24px 60px -16px rgba(0, 0, 0, 0.95);
-  padding: 10px 14px;
+    0 24px 64px -16px rgba(0, 0, 0, 0.92),
+    0 0 46px rgba(139, 92, 246, 0.12);
+  padding: 9px 12px 9px 14px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .input-container:focus-within {
-  border-color: rgba(255, 255, 255, 0.42);
+  border-color: rgba(192, 132, 252, 0.42);
   box-shadow:
-    0 0 78px -10px rgba(255, 255, 255, 0.24),
-    0 26px 64px -16px rgba(0, 0, 0, 0.96);
+    0 26px 68px -14px rgba(0, 0, 0, 0.96),
+    0 0 56px rgba(139, 92, 246, 0.20);
 }
 
 .input-row {
@@ -2416,24 +2502,24 @@ html, body {
 }
 
 .mode-selector {
-  background-color: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 999px;
   padding: 6px 12px;
-  color: rgba(255, 255, 255, 0.86);
+  color: rgba(255, 255, 255, 0.88);
 }
 
 .send-btn {
   border-radius: 999px;
   background: #FFFFFF;
-  color: #050507;
+  color: #050508;
   font-weight: 600;
   padding: 0 16px;
   height: 36px;
 }
 
 .send-btn:hover:not(:disabled) {
-  background: #E8E8EC;
+  background: #EAEAF0;
 }
 
 .send-btn:disabled {
@@ -2441,19 +2527,102 @@ html, body {
   color: rgba(255, 255, 255, 0.42);
 }
 
-/* Active Chat Message Bubbles over calm deep-space starfield */
-.message.assistant .message-content {
-  background: rgba(11, 12, 16, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  backdrop-filter: blur(12px);
-  border-radius: 16px;
-  padding: 14px 18px;
+/* ==============================================================================
+   EDITORIAL FLOTANTE — ACTIVE CHAT DESIGN
+   ============================================================================== */
+.messages-wrapper {
+  max-width: 760px;
 }
 
-.telemetry-drawer {
-  background: rgba(7, 8, 11, 0.92);
-  backdrop-filter: blur(18px);
-  border-left: 1px solid rgba(255, 255, 255, 0.10);
+.user-bubble {
+  max-width: 78%;
+  padding: 11px 16px;
+  border-radius: 20px 20px 6px 20px;
+  background: rgba(255, 255, 255, 0.075);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+  font-size: 0.94rem;
+  line-height: 1.58;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.assistant-bubble {
+  background: transparent;
+  border: none;
+  padding: 4px 0;
+  width: 100%;
+  box-shadow: none;
+}
+
+.proof-of-routing {
+  border-bottom: none;
+  padding-bottom: 0;
+  margin-bottom: 10px;
+}
+
+.routing-meta-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-spark-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: rgba(192, 132, 252, 0.14);
+  border: 1px solid rgba(192, 132, 252, 0.28);
+  display: inline-grid;
+  place-items: center;
+  color: #c084fc;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.routing-provider {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  letter-spacing: -0.01em;
+}
+
+.assistant-content {
+  font-size: 0.955rem;
+  line-height: 1.72;
+  color: rgba(244, 244, 247, 0.89);
+}
+
+.assistant-content pre {
+  background: #0a0a10 !important;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+}
+
+.copy-response-btn {
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.72);
+  padding: 3px 10px;
+  font-size: 11.5px;
+}
+
+.copy-response-btn:hover {
+  background: rgba(255, 255, 255, 0.10);
+  color: #ffffff;
+}
+
+.routing-sources a {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.70);
+  transition: border-color 150ms ease, color 150ms ease;
+}
+
+.routing-sources a:hover {
+  border-color: rgba(192, 132, 252, 0.35);
+  color: #ffffff;
 }
 
 @media (max-width: 768px) {
@@ -2463,5 +2632,8 @@ html, body {
   .input-container {
     border-radius: 22px;
     padding: 8px 10px;
+  }
+  .user-bubble {
+    max-width: 88%;
   }
 }
