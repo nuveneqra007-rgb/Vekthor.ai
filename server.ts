@@ -402,7 +402,7 @@ apiRouter.post('/chat', async (req, res) => {
     return;
   }
 
-  const allowedModes = new Set(['auto', 'reasoning', 'speed', 'code']);
+  const allowedModes = new Set(['auto', 'reasoning', 'speed', 'code', 'deep']);
   const mode = typeof body?.mode === 'string' && allowedModes.has(body.mode) ? body.mode : 'auto';
 
   const rawSessionId =
@@ -425,8 +425,6 @@ apiRouter.post('/chat', async (req, res) => {
       ? rawLocale
       : 'es-DO';
 
-  const chatHistory = await getHistory(rawSessionId, userId, 6);
-
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -446,10 +444,12 @@ apiRouter.post('/chat', async (req, res) => {
   let streamCompleted = false;
 
   try {
+    // Iniciar lectura de historial sin await bloqueante para paralelizarla con Turso knowledge/budget/cache
+    const historyPromise = getHistory(rawSessionId, userId, 6);
     for await (const event of routeAndStream({
       prompt: userMsg,
       mode,
-      history: chatHistory,
+      historyPromise,
       images,
       timezone,
       locale,

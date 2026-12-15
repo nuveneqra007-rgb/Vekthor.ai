@@ -14,6 +14,12 @@ export interface LiveWebContext {
   injectionBlockedCount: number;
 }
 
+export const SEARCH_TIMEOUTS_MS = {
+  TAVILY: 2400,
+  SECONDARY_PROVIDER: 2000,
+  ARTICLE_EXCERPT: 1400,
+} as const;
+
 const STOP_WORDS = new Set([
   'vekthor', 'vector', 'nova', 'hola', 'oye', 'sabes', 'que', 'qué', 'cual', 'cuál', 'cuales', 'cuáles',
   'quien', 'quién', 'como', 'cómo', 'donde', 'dónde', 'cuando', 'cuándo', 'por',
@@ -167,7 +173,7 @@ async function fetchTavilyOfficial(query: string, signal?: AbortSignal): Promise
     if (signal.aborted) return [];
     signal.addEventListener('abort', onParentAbort, { once: true });
   }
-  const timer = setTimeout(() => controller.abort(), 3200);
+  const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUTS_MS.TAVILY);
 
   try {
     const res = await fetch('https://api.tavily.com/search', {
@@ -228,7 +234,7 @@ async function fetchGoogleNewsRss(
     if (signal.aborted) return [];
     signal.addEventListener('abort', onParentAbort, { once: true });
   }
-  const timer = setTimeout(() => controller.abort(), 2800);
+  const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUTS_MS.SECONDARY_PROVIDER);
 
   try {
     const res = await fetch(url, {
@@ -282,7 +288,7 @@ async function fetchBingNewsRss(
     if (signal.aborted) return [];
     signal.addEventListener('abort', onParentAbort, { once: true });
   }
-  const timer = setTimeout(() => controller.abort(), 2800);
+  const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUTS_MS.SECONDARY_PROVIDER);
 
   try {
     const res = await fetch(url, {
@@ -334,7 +340,7 @@ async function fetchArticleExcerpt(url: string, signal?: AbortSignal): Promise<s
     if (signal.aborted) return '';
     signal.addEventListener('abort', onParentAbort, { once: true });
   }
-  const timer = setTimeout(() => controller.abort(), 2000);
+  const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUTS_MS.ARTICLE_EXCERPT);
 
   try {
     const res = await fetch(url, {

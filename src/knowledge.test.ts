@@ -4,12 +4,21 @@ import type { InValue } from '@libsql/client';
 import { KnowledgeStore, VECTOR_SCAN_MAX_ENTRIES, VECTOR_SCAN_WARNING_THRESHOLD } from './knowledge.ts';
 import { applySchemaToClient, createLibsqlClient } from './db.ts';
 import { buildSystemInstruction, classifyPrompt } from './context.ts';
+import { ThinkingLevel } from '@google/genai';
+import { SEARCH_TIMEOUTS_MS } from './search.ts';
 import {
+  buildGroqRequestOptions,
   executeGeminiModelChain,
+  GEMINI_TOTAL_STREAM_TIMEOUT_MS,
   getGeminiCandidateModels,
   getProviderChainOrder,
   getRetryBackoffDelayMs,
   getVisionCandidateModels,
+  resolveGroqCandidateModels,
+  resolveThinkingLevel,
+  shouldRunInlineJudge,
+  shouldRunSecondSearchPass,
+  TTFT_TIMEOUT_MS,
 } from './router.ts';
 
 test('KnowledgeStore applies _migrations table and enforces FTS5 INSERT/UPDATE/DELETE triggers', async () => {
@@ -474,5 +483,213 @@ test('routeAndStream emits friendly high-demand vision error and never falls bac
     if (prevGemini !== undefined) {
       process.env.GEMINI_API_KEY = prevGemini;
     }
+  }
+});
+
+test('resolveThinkingLevel selects MINIMAL for fast direct queries and LOW only for complex/code/deep prompts', () => {
+  const identityClass = classifyPrompt({ prompt: '¿Quién te creó?' });
+  const timeClass = classifyPrompt({ prompt: '¿Qué hora es?' });
+  const greetingClass = classifyPrompt({ prompt: 'Hola' });
+  const shortChatClass = classifyPrompt({ prompt: 'Dame un sinónimo de rápido' });
+  const codeClass = classifyPrompt({ prompt: 'Escribe una función en TypeScript para ordenar un array' });
+  const compareClass = classifyPrompt({ prompt: 'Compara ventajas y desventajas de REST vs GraphQL' });
+  const complexKeywordClass = classifyPrompt({ prompt: 'Explica paso a paso cómo diseñar esta arquitectura' });
+  const longPrompt = 'a'.repeat(230);
+  const longPromptClass = classifyPrompt({ prompt: longPrompt });
+
+  assert.equal(resolveThinkingLevel('¿Quién te creó?', identityClass, 'auto'), ThinkingLevel.MINIMAL);
+  assert.equal(resolveThinkingLevel('¿Qué hora es?', timeClass, 'auto'), ThinkingLevel.MINIMAL);
+  assert.equal(resolveThinkingLevel('Hola', greetingClass, 'auto'), ThinkingLevel.MINIMAL);
+  assert.equal(resolveThinkingLevel('Dame un sinónimo de rápido', shortChatClass, 'auto'), ThinkingLevel.MINIMAL);
+  assert.equal(resolveThinkingLevel('Explica paso a paso algo', shortChatClass, 'speed'), ThinkingLevel.MINIMAL);
+
+  assert.equal(resolveThinkingLevel('Escribe una función en TypeScript para ordenar un array', codeClass, 'auto'), ThinkingLevel.LOW);
+  assert.equal(resolveThinkingLevel('Compara ventajas y desventajas de REST vs GraphQL', compareClass, 'auto'), ThinkingLevel.LOW);
+  assert.equal(resolveThinkingLevel('Explica paso a paso cómo diseñar esta arquitectura', complexKeywordClass, 'auto'), ThinkingLevel.LOW);
+  assert.equal(resolveThinkingLevel(longPrompt, longPromptClass, 'auto'), ThinkingLevel.LOW);
+  assert.equal(resolveThinkingLevel('Hola', greetingClass, 'deep'), ThinkingLevel.LOW);
+});
+
+test('Groq fast-chat routing prioritizes Llama sub-second models and enforces reasoning_effort low on gpt-oss-120b', () => {
+  const fastClass = classifyPrompt({ prompt: 'Hola, dame un consejo breve para concentrarme' });
+  assert.deepEqual(resolveGroqCandidateModels('Hola, dame un consejo breve para concentrarme', fastClass, false), [
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+    'openai/gpt-oss-120b',
+  ]);
+
+  const codeClass = classifyPrompt({ prompt: 'Escribe una función en Python para parsear JSON' });
+  assert.deepEqual(resolveGroqCandidateModels('Escribe una función en Python para parsear JSON', codeClass, false), [
+    'openai/gpt-oss-120b',
+    'llama-3.3-70b-versatile',
+    'llama-3.1-8b-instant',
+  ]);
+
+  const ossOpts = buildGroqRequestOptions({
+    modelName: 'openai/gpt-oss-120b',
+    messages: [{ role: 'user', content: 'Hola' }],
+    classification: codeClass,
+    maxTokens: 550,
+  });
+  assert.equal(ossOpts.reasoning_effort, 'low');
+
+  const llamaOpts = buildGroqRequestOptions({
+    modelName: 'llama-3.3-70b-versatile',
+    messages: [{ role: 'user', content: 'Hola' }],
+    classification: fastClass,
+    maxTokens: 550,
+  });
+  assert.equal(llamaOpts.reasoning_effort, undefined);
+});
+
+test('executeGeminiModelChain fails over immediately on TTFT timeout without retrying stalled model, and keeps streaming after first chunk', async () => {
+  assert.equal(TTFT_TIMEOUT_MS, 6500);
+  assert.equal(GEMINI_TOTAL_STREAM_TIMEOUT_MS, 22000);
+
+  // Case 1: Model 1 stalls past TTFT -> aborts immediately (1 attempt only) and falls back to model 2
+  const attempted: string[] = [];
+  const sleepDelays: number[] = [];
+  const chunks: string[] = [];
+
+  for await (const chunk of executeGeminiModelChain({
+    candidateModels: ['gemini-3.8-flash', 'gemini-3.1-flash-lite'],
+    ttftTimeoutMs: 40,
+    totalTimeoutMs: 500,
+    sleep: async (ms) => {
+      sleepDelays.push(ms);
+    },
+    streamModel: async function* (modelName, attemptSignal) {
+      attempted.push(modelName);
+      if (modelName === 'gemini-3.8-flash') {
+        await new Promise<void>((resolve) => {
+          attemptSignal.addEventListener('abort', () => resolve(), { once: true });
+        });
+        return;
+      }
+      yield { text: 'Respuesta rápida del fallback' };
+    },
+  })) {
+    chunks.push(chunk);
+  }
+
+  assert.equal(chunks.join(''), 'Respuesta rápida del fallback');
+  assert.deepEqual(attempted, ['gemini-3.8-flash', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(sleepDelays, []);
+
+  // Case 2: Model emits first chunk before TTFT, then takes longer than TTFT for chunk 2 -> succeeds within totalTimeoutMs
+  const slowChunks: string[] = [];
+  for await (const chunk of executeGeminiModelChain({
+    candidateModels: ['gemini-3.8-flash'],
+    ttftTimeoutMs: 50,
+    totalTimeoutMs: 500,
+    streamModel: async function* () {
+      yield { text: 'Hola ' };
+      await new Promise((r) => setTimeout(r, 80));
+      yield { text: 'mundo' };
+    },
+  })) {
+    slowChunks.push(chunk);
+  }
+  assert.equal(slowChunks.join(''), 'Hola mundo');
+});
+
+test('search timeouts, pass2 gating, and async judge policy prevent blocking latency', () => {
+  assert.deepEqual(SEARCH_TIMEOUTS_MS, {
+    TAVILY: 2400,
+    SECONDARY_PROVIDER: 2000,
+    ARTICLE_EXCERPT: 1400,
+  });
+
+  const makeItem = (i: number) => ({
+    title: `Artículo ${i}`,
+    uri: `https://example${i}.com/news`,
+    description: 'Resumen breve',
+    pubDate: '2026-12-14',
+    timestamp: Date.now(),
+    isDirectPublisher: true,
+  });
+
+  // Skip pass2 if >= 3 useful items
+  assert.equal(
+    shouldRunSecondSearchPass({
+      workingConfidence: 0.45,
+      allowSecondPass: true,
+      pass1Items: [makeItem(1), makeItem(2), makeItem(3)],
+      pass1ElapsedMs: 1200,
+    }),
+    false
+  );
+
+  // Skip pass2 if pass1 took > 2800ms
+  assert.equal(
+    shouldRunSecondSearchPass({
+      workingConfidence: 0.45,
+      allowSecondPass: true,
+      pass1Items: [makeItem(1)],
+      pass1ElapsedMs: 2850,
+    }),
+    false
+  );
+
+  // Allow pass2 only when < 3 useful items, <= 2800ms, conf < 0.55, and budget allows
+  assert.equal(
+    shouldRunSecondSearchPass({
+      workingConfidence: 0.45,
+      allowSecondPass: true,
+      pass1Items: [makeItem(1), makeItem(2)],
+      pass1ElapsedMs: 1800,
+    }),
+    true
+  );
+
+  // Judge is async by default; only inline in deep mode or explicit strict verification
+  assert.equal(shouldRunInlineJudge('¿Cuál es el precio del dólar hoy?', 'auto'), false);
+  assert.equal(shouldRunInlineJudge('¿Cuál es el precio del dólar hoy?', 'reasoning'), false);
+  assert.equal(shouldRunInlineJudge('¿Cuál es el precio del dólar hoy?', 'deep'), true);
+  assert.equal(shouldRunInlineJudge('Haz una verificación estricta del precio del dólar hoy', 'auto'), true);
+});
+
+test('classifyPrompt avoids false-positive web searches on conceptual and general prompts while keeping live triggers', () => {
+  const shouldNotSearch = [
+    'Hola',
+    '¿Cómo estás?',
+    '¿Qué es una API REST?',
+    '¿Cómo funciona React?',
+    '¿Qué es OpenAI y a qué se dedica?',
+    'Explica cómo funciona Google Cloud Run',
+    'Explícame qué es un closure en JavaScript',
+    '¿Sabes cómo ordenar una lista en Python?',
+    'Ayúdame a escribir un correo para mi jefe en la empresa',
+    'Dame ideas para diseñar un juego de mesa',
+    'Diferencia entre SQLite WAL y rollback journal',
+  ];
+
+  for (const prompt of shouldNotSearch) {
+    const res = classifyPrompt({ prompt, mode: 'auto', hasImages: false });
+    assert.equal(
+      res.requiresLiveSearch,
+      false,
+      `Expected requiresLiveSearch=false for "${prompt}", got true`
+    );
+  }
+
+  const shouldSearch = [
+    '¿Cuál es la última versión de React en 2026?',
+    '¿Qué es el precio actual de Bitcoin?',
+    '¿Cuándo juegan las Águilas Cibaeñas hoy?',
+    '¿Cuál fue el marcador entre Licey y Escogido ayer?',
+    '¿Qué noticias de última hora hay en tecnología hoy?',
+    '¿Cuál es el modelo más fuerte de Anthropic actualmente?',
+    '¿Quién es el CEO de OpenAI?',
+    '¿A cómo está el dólar hoy?',
+  ];
+
+  for (const prompt of shouldSearch) {
+    const res = classifyPrompt({ prompt, mode: 'auto', hasImages: false });
+    assert.equal(
+      res.requiresLiveSearch,
+      true,
+      `Expected requiresLiveSearch=true for "${prompt}", got false`
+    );
   }
 });

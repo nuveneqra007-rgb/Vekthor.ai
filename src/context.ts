@@ -17,16 +17,19 @@ const TIME_DATE_PATTERNS = [
 ];
 
 const SIMPLE_GREETING_PATTERN =
-  /^\s*(hola|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|hey|hi|hello|gracias|ok|vale|perfecto)[!.\s]*$/i;
+  /^\s*[¿¡]?\s*(hola|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|hey|hi|hello|gracias|ok|vale|perfecto|qu[eé]\s+tal|c[oó]mo\s+est[aá]s)[!?.\s]*$/i;
 
 const CONCEPTUAL_PREFIX_PATTERN =
-  /^\s*(qu[eé]\s+es|qu[eé]\s+son|cu[aá]les\s+son|c[oó]mo\s+funciona|diferencia\s+entre|explica|resumen|resume|tendencias|avances|novedades|what\s+is|explain|summarize|compare)\b/i;
+  /^\s*[¿¡]?\s*(qu[eé]\s+es|qu[eé]\s+son|cu[aá]les\s+son|c[oó]mo\s+funciona[n]?|diferencia[s]?\s+entre|expl[ií]ca(me|nos)?|resumen|resume|define|what\s+is|how\s+does|explain|summarize|compare)\b/i;
 
 const CODE_INTENT_PATTERN =
   /\b(c[oó]digo|codigo|funci[oó]n|funcion|script|snippet|algoritmo|clase|componente|endpoint|api\s+rest|sql|query|regex|expresi[oó]n\s+regular|dockerfile|makefile|typescript|javascript|python|react|nextjs|next\.js|html|css|bash|powershell|rust|golang|c\+\+|java|php|refactoriza|implementa|programa|escribe\s+un[a]?\s+(funci[oó]n|script|clase|componente|programa|c[oó]digo|query)|corrige\s+(este|el)\s+(c[oó]digo|error|bug)|debuggea)\b/i;
 
+const TEMPORAL_OR_LIVE_INTENT_PATTERN =
+  /\b(2025|2026|2027|[uú]ltim[oa]s?\s+(versi[oó]n|version|noticias?|hora|modelo|lanzamiento[s]?|novedades|resultados?|partido)|[uú]ltima\s+hora|reciente[s]?|actual(es|idad|mente)?|hoy|ayer|esta\s+semana|anoche|ahora\s+mismo|novedades|noticias|lanzamiento[s]?|estreno|precio[s]?|cotizaci[oó]n|tasa\s+de\s+cambio|d[oó]lar|euro|bitcoin|btc|eth|bolsa|acciones|m[aá]s\s+potente|m[aá]s\s+fuerte|mejor\s+modelo|marcador|resultado[s]?|clima|pron[oó]stico|hurac[aá]n|tormenta\s+tropical|terremoto|elecciones|latest|recent|current|currently|today|yesterday|news|breaking|price|stock|state\s+of\s+the\s+art)\b/i;
+
 const LIVE_SEARCH_PATTERN =
-  /\b(2025|2026|2027|[uú]ltim[oa]s?|reciente[s]?|actual(es|idad|mente)?|hoy|ahora|novedades|avances|tendencias|noticias|lanzamiento[s]?|estreno|versi[oó]n|precio|m[aá]s\s+potente|m[aá]s\s+fuerte|mejor\s+modelo|sabes|pas[oó]|ocurri[oó]|volvi[oó]|reincorpor[oó]|renunci[oó]|despidi[oó]|compr[oó]|anunci[oó]|juega|partido|juego|marcador|resultado|calendario|ceo|jefe|presidente|empresa|nvidia|openai|anthropic|claude|google|gemini|apple|microsoft|meta|tesla|grok|deepseek|lidom|[aá]guilas|agulas|licey|escogido|estrellas|gigantes|toros|latest|recent|current|currently|today|news|breakthroughs|state\s+of\s+the\s+art)\b/i;
+  /\b(2025|2026|2027|[uú]ltim[oa]s?\s+(versi[oó]n|version|noticias?|hora|modelo|lanzamiento[s]?|novedades|resultados?|partido)|[uú]ltima\s+hora|reciente[s]?|actual(es|idad|mente)?|hoy|ayer|esta\s+semana|anoche|ahora\s+mismo|novedades|noticias|lanzamiento[s]?|estreno|precio[s]?|cotizaci[oó]n|tasa\s+de\s+cambio|d[oó]lar|euro|bitcoin|btc|eth|bolsa|acciones|m[aá]s\s+potente|m[aá]s\s+fuerte|mejor\s+modelo|reincorpor[oó]|renunci[oó]|despidi[oó]|adquiri[oó]|anunci[oó]|qui[eé]n\s+(gan[oó]|es\s+el\s+(ceo|presidente|director\s+ejecutivo))|juega[n]?|partido|juego\s+de\s+(pelota|b[eé]isbol|hoy|ayer|anoche|ma[nñ]ana)|marcador|resultado[s]?|calendario\s+(de|del|lidom|nba|mlb)|clima|pron[oó]stico|hurac[aá]n|tormenta\s+tropical|terremoto|elecciones|lidom|[aá]guilas|agulas|licey|escogido|estrellas\s+orientales|gigantes\s+del\s+cibao|toros\s+del\s+este|nba|mlb|champions|latest|recent|current|currently|today|yesterday|news|breaking|price|stock|state\s+of\s+the\s+art)\b/i;
 
 const LIST_OR_COMPARISON_PATTERN =
   /\b(avances|tendencias|novedades|lista|enumera|compara|comparativa|diferencias|ventajas|desventajas|pasos|mejores|top\s+\d+|cu[aá]les\s+son)\b/i;
@@ -58,6 +61,7 @@ export function classifyPrompt(params: {
   const isCodeMode = mode === 'code';
   const matchesCode = CODE_INTENT_PATTERN.test(trimmed);
   const isConceptual = CONCEPTUAL_PREFIX_PATTERN.test(trimmed);
+  const hasTemporalSignal = TEMPORAL_OR_LIVE_INTENT_PATTERN.test(trimmed);
   const asksToWriteCode = /\b(escribe|genera|crea|haz|implementa|refactoriza|corrige|dame\s+(el\s+)?c[oó]digo|mu[eé]strame\s+(el\s+)?c[oó]digo|write|generate|build|fix)\b/i.test(
     trimmed
   );
@@ -65,14 +69,14 @@ export function classifyPrompt(params: {
   if (isCodeMode || (matchesCode && (!isConceptual || asksToWriteCode))) {
     return {
       intent: 'code',
-      requiresLiveSearch: LIVE_SEARCH_PATTERN.test(trimmed),
+      requiresLiveSearch: isConceptual ? hasTemporalSignal : LIVE_SEARCH_PATTERN.test(trimmed),
       isListOrComparison: false,
     };
   }
 
   // Detectar preguntas de hora, fecha, día de la semana o zona horaria (sin disparar noticias)
   const asksSportsOrEvent =
-    /\b(juega|partido|juego|evento|calendario|celebraci[oó]n|clima|pron[oó]stico|lidom|[aá]guilas|agulas|licey|escogido)\b/i.test(
+    /\b(juega[n]?|partido|juego\s+de\s+(pelota|b[eé]isbol|hoy|ayer|anoche)|evento|calendario|celebraci[oó]n|clima|pron[oó]stico|lidom|[aá]guilas|agulas|licey|escogido)\b/i.test(
       trimmed
     );
   if (!asksSportsOrEvent && TIME_DATE_PATTERNS.some((re) => re.test(trimmed))) {
@@ -84,12 +88,13 @@ export function classifyPrompt(params: {
   }
 
   const isGreeting = SIMPLE_GREETING_PATTERN.test(trimmed);
-  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  const requiresLiveSearch =
+    !isGreeting &&
+    (isConceptual ? hasTemporalSignal : LIVE_SEARCH_PATTERN.test(trimmed));
 
   return {
     intent: 'text',
-    requiresLiveSearch:
-      !isGreeting && (LIVE_SEARCH_PATTERN.test(trimmed) || wordCount >= 4),
+    requiresLiveSearch,
     isListOrComparison: LIST_OR_COMPARISON_PATTERN.test(trimmed),
   };
 }

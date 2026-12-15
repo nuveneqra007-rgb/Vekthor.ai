@@ -183,6 +183,119 @@ function supportsGoogleSearch(modelName: string): boolean {
 
 export const VISION_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'] as const;
 export const RETRY_BACKOFF_DELAYS_MS = [1000, 2000] as const;
+export const TTFT_TIMEOUT_MS = 6500;
+export const GEMINI_TOTAL_STREAM_TIMEOUT_MS = 22000;
+export const PASS2_MAX_PASS1_MS = 2800;
+export const PASS2_SUFFICIENT_EVIDENCE_COUNT = 3;
+
+const COMPLEX_THINKING_PATTERN =
+  /\b(arquitectura|analiza|an[aá]lisis|compara|comparativa|depura|optimiza|explica\s+paso\s+a\s+paso|paso\s+a\s+paso|refactoriza|audita|diagnostica|architecture|analyze|compare|debug|optimize|step\s+by\s+step)\b/i;
+
+const STRICT_VERIFICATION_PATTERN =
+  /\b(verificaci[oó]n\s+estricta|verifica\s+estrictamente|modo\s+profundo|contrasta\s+a\s+fondo)\b/i;
+
+export function resolveThinkingLevel(
+  prompt: string,
+  classification: PromptClassification,
+  mode = 'auto'
+): ThinkingLevel {
+  if (classification.intent === 'identity' || classification.intent === 'time_date') {
+    return ThinkingLevel.MINIMAL;
+  }
+
+  if (mode === 'speed' && classification.intent !== 'code') {
+    return ThinkingLevel.MINIMAL;
+  }
+
+  const trimmed = prompt.trim();
+  const isComplex = trimmed.length > 220 || COMPLEX_THINKING_PATTERN.test(trimmed);
+
+  if (
+    classification.intent === 'code' ||
+    classification.isListOrComparison ||
+    mode === 'deep' ||
+    mode === 'reasoning' ||
+    isComplex
+  ) {
+    return ThinkingLevel.LOW;
+  }
+
+  return ThinkingLevel.MINIMAL;
+}
+
+export function resolveGroqCandidateModels(
+  prompt: string,
+  classification: PromptClassification,
+  isVision = false
+): string[] {
+  if (isVision) {
+    return ['qwen/qwen3.8-27b', 'llama-3.2-11b-vision-preview'];
+  }
+  const isFastGeneralChat =
+    (classification.intent === 'text' ||
+      classification.intent === 'identity' ||
+      classification.intent === 'time_date') &&
+    prompt.trim().length < 140 &&
+    !classification.requiresLiveSearch &&
+    !classification.isListOrComparison;
+  if (isFastGeneralChat) {
+    return ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
+  }
+  return ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+}
+
+export function buildGroqRequestOptions(params: {
+  modelName: string;
+  messages: unknown[];
+  classification: PromptClassification;
+  maxTokens: number;
+}): {
+  model: string;
+  messages: Parameters<Groq['chat']['completions']['create']>[0]['messages'];
+  temperature: number;
+  max_tokens: number;
+  stream: true;
+  reasoning_effort?: 'low';
+} {
+  const payload: {
+    model: string;
+    messages: Parameters<Groq['chat']['completions']['create']>[0]['messages'];
+    temperature: number;
+    max_tokens: number;
+    stream: true;
+    reasoning_effort?: 'low';
+  } = {
+    model: params.modelName,
+    messages: params.messages as Parameters<Groq['chat']['completions']['create']>[0]['messages'],
+    temperature: params.classification.intent === 'code' ? 0.35 : 0.5,
+    max_tokens: params.maxTokens,
+    stream: true,
+  };
+  if (params.modelName === 'openai/gpt-oss-120b') {
+    payload.reasoning_effort = 'low';
+  }
+  return payload;
+}
+
+export function shouldRunSecondSearchPass(params: {
+  workingConfidence: number;
+  allowSecondPass: boolean;
+  pass1Items: SearchEvidenceItem[];
+  pass1ElapsedMs: number;
+  aborted?: boolean;
+}): boolean {
+  const { workingConfidence, allowSecondPass, pass1Items, pass1ElapsedMs, aborted = false } = params;
+  if (aborted || !allowSecondPass) return false;
+  if (workingConfidence >= 0.55) return false;
+  if (pass1ElapsedMs > PASS2_MAX_PASS1_MS) return false;
+  const usefulEvidenceCount = pass1Items.filter((item) => Boolean(item.title && item.uri)).length;
+  if (usefulEvidenceCount >= PASS2_SUFFICIENT_EVIDENCE_COUNT) return false;
+  return true;
+}
+
+export function shouldRunInlineJudge(prompt: string, mode = 'auto'): boolean {
+  return mode === 'deep' || STRICT_VERIFICATION_PATTERN.test(prompt);
+}
 
 export function getRetryBackoffDelayMs(attempt: number): number {
   if (attempt <= 1) return RETRY_BACKOFF_DELAYS_MS[0];
@@ -280,7 +393,14 @@ async function* callOpenRouter(params: {
 
   const { prompt, modelName, history, images, classification, systemInstruction, signal } = params;
   const isCode = classification.intent === 'code';
-  const liveFree = await getLiveOpenRouterFreeModels();
+  // Warm OpenRouter free model cache asynchronously instead of blocking TTFT on cold start
+  if (
+    cachedOpenRouterFreeModels.length === 0 ||
+    Date.now() - lastOpenRouterCacheTime >= 15 * 60 * 1000
+  ) {
+    void getLiveOpenRouterFreeModels().catch(() => {});
+  }
+  const liveFree = cachedOpenRouterFreeModels;
 
   let candidateModels: string[];
   if (isCode) {
@@ -351,9 +471,24 @@ async function* callOpenRouter(params: {
   let lastError: string | null = null;
   let streamedAny = false;
 
-  for (const chosenModel of candidateModels.slice(0, 8)) {
+  for (const chosenModel of candidateModels.slice(0, 4)) {
     if (signal?.aborted) break;
-    const { controller, cleanup } = createLinkedController(18000, signal);
+    const { controller, cleanup } = createLinkedController(GEMINI_TOTAL_STREAM_TIMEOUT_MS, signal);
+    let receivedFirstToken = false;
+    let ttftTimedOut = false;
+    let ttftTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      if (!receivedFirstToken) {
+        ttftTimedOut = true;
+        controller.abort();
+      }
+    }, TTFT_TIMEOUT_MS);
+    const clearTtft = () => {
+      if (ttftTimer !== null) {
+        clearTimeout(ttftTimer);
+        ttftTimer = null;
+      }
+    };
+
     try {
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
@@ -417,6 +552,10 @@ async function* callOpenRouter(params: {
             const delta = parsed.choices?.[0]?.delta;
             const token = delta?.content || '';
             if (token) {
+              if (!receivedFirstToken) {
+                receivedFirstToken = true;
+                clearTtft();
+              }
               streamedAny = true;
               yield token;
             }
@@ -428,10 +567,13 @@ async function* callOpenRouter(params: {
 
       if (streamedAny) return;
     } catch (err) {
-      const errMsg = extractErrorMessage(err);
+      const errMsg = ttftTimedOut
+        ? `TTFT timeout (${TTFT_TIMEOUT_MS}ms)`
+        : extractErrorMessage(err);
       lastError = `${chosenModel}: ${errMsg}`;
       continue;
     } finally {
+      clearTtft();
       cleanup();
     }
   }
@@ -444,11 +586,15 @@ async function* callOpenRouter(params: {
 export async function* executeGeminiModelChain<TChunk extends { text?: string; groundingChunks?: Array<{ uri: string; title?: string }> }>(params: {
   candidateModels: string[];
   signal?: AbortSignal;
+  ttftTimeoutMs?: number;
+  totalTimeoutMs?: number;
   sleep?: (ms: number, abortSignal?: AbortSignal) => Promise<void>;
   streamModel: (modelName: string, attemptSignal: AbortSignal) => AsyncIterable<TChunk>;
   onGrounding?: (sources: GroundingSource[]) => void;
 }): AsyncGenerator<string, void, unknown> {
   const { candidateModels, signal, streamModel, onGrounding } = params;
+  const ttftTimeoutMs = params.ttftTimeoutMs ?? TTFT_TIMEOUT_MS;
+  const totalTimeoutMs = params.totalTimeoutMs ?? GEMINI_TOTAL_STREAM_TIMEOUT_MS;
   const sleep =
     params.sleep ??
     ((ms: number, abortSignal?: AbortSignal) =>
@@ -475,14 +621,52 @@ export async function* executeGeminiModelChain<TChunk extends { text?: string; g
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (signal?.aborted) break;
-      const perAttemptTimeoutMs = modelName === 'gemini-3.1-flash-lite' ? 30000 : 15000;
-      const { controller, cleanup } = createLinkedController(perAttemptTimeoutMs, signal);
+      const { controller, cleanup } = createLinkedController(totalTimeoutMs, signal);
+      let ttftTimedOut = false;
+      let receivedFirstChunk = false;
+      let ttftTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+        if (!receivedFirstChunk) {
+          ttftTimedOut = true;
+          controller.abort();
+        }
+      }, ttftTimeoutMs);
+
+      const clearTtftTimer = () => {
+        if (ttftTimer !== null) {
+          clearTimeout(ttftTimer);
+          ttftTimer = null;
+        }
+      };
+
+      const abortPromise = new Promise<never>((_, reject) => {
+        const rejectAbort = () => {
+          reject(
+            new Error(
+              ttftTimedOut
+                ? `TTFT timeout (${ttftTimeoutMs}ms) sin primer token`
+                : 'Request timeout'
+            )
+          );
+        };
+        if (controller.signal.aborted) {
+          rejectAbort();
+          return;
+        }
+        controller.signal.addEventListener('abort', rejectAbort, { once: true });
+      });
+      abortPromise.catch(() => {});
+
+      let iterator: AsyncIterator<TChunk> | null = null;
 
       try {
         const responseStream = streamModel(modelName, controller.signal);
+        iterator = responseStream[Symbol.asyncIterator]();
 
-        for await (const chunk of responseStream) {
+        while (true) {
           if (signal?.aborted) break;
+          const nextStep = await Promise.race([iterator.next(), abortPromise]);
+          if (nextStep.done) break;
+          const chunk = nextStep.value;
 
           if (chunk.groundingChunks && chunk.groundingChunks.length > 0 && onGrounding) {
             onGrounding(
@@ -495,6 +679,10 @@ export async function* executeGeminiModelChain<TChunk extends { text?: string; g
 
           const text = chunk.text || '';
           if (text) {
+            if (!receivedFirstChunk) {
+              receivedFirstChunk = true;
+              clearTtftTimer();
+            }
             streamedAny = true;
             yield text;
           }
@@ -503,10 +691,17 @@ export async function* executeGeminiModelChain<TChunk extends { text?: string; g
         if (streamedAny) return;
         throw new Error(`${modelName} devolvió una respuesta vacía`);
       } catch (err) {
-        const parsedErr = extractErrorMessage(err);
+        if (iterator && (ttftTimedOut || controller.signal.aborted)) {
+          void iterator.return?.().catch(() => {});
+        }
+        const parsedErr = ttftTimedOut
+          ? `TTFT timeout (${ttftTimeoutMs}ms) sin primer token`
+          : extractErrorMessage(err);
         console.warn(`[Gemini] Fallo en ${modelName} (intento ${attempt}/${maxAttempts}): ${parsedErr}`);
         lastError = `${modelName}: ${parsedErr}`;
         if (streamedAny) break;
+        // Failover inmediato ante TTFT timeout: no repetir 3 veces un modelo colgado
+        if (ttftTimedOut) break;
         const isTransient = isTransientProviderError(parsedErr) || controller.signal.aborted;
         if (attempt < maxAttempts && isTransient && !signal?.aborted) {
           const backoffMs = getRetryBackoffDelayMs(attempt); // 1000ms -> 2000ms
@@ -515,6 +710,7 @@ export async function* executeGeminiModelChain<TChunk extends { text?: string; g
         }
         break;
       } finally {
+        clearTtftTimer();
         cleanup();
       }
     }
@@ -525,6 +721,7 @@ export async function* executeGeminiModelChain<TChunk extends { text?: string; g
 
 async function* callGemini(params: {
   prompt: string;
+  mode?: string;
   history: HistoryEntry[];
   images: string[] | null;
   classification: PromptClassification;
@@ -539,7 +736,7 @@ async function* callGemini(params: {
     throw new Error('GEMINI_API_KEY no configurada');
   }
 
-  const { prompt, history, images, classification, systemInstruction, sourcesOut, forceModels, signal } = params;
+  const { prompt, mode = 'auto', history, images, classification, systemInstruction, sourcesOut, forceModels, signal } = params;
 
   const ai = new GoogleGenAI({
     apiKey,
@@ -551,6 +748,7 @@ async function* callGemini(params: {
   });
 
   const candidateModels = getGeminiCandidateModels(process.env.GEMINI_MODEL, forceModels);
+  const thinkingLevel = resolveThinkingLevel(prompt, classification, mode);
 
   const contents: Content[] = [];
   for (const h of history) {
@@ -595,7 +793,7 @@ async function* callGemini(params: {
         abortSignal: attemptSignal,
       };
       if (supportsThinkingLevel(modelName)) {
-        config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+        config.thinkingConfig = { thinkingLevel };
       }
       if (wantNativeSearch) {
         config.tools = [{ googleSearch: {} }];
@@ -667,7 +865,6 @@ async function* callGroqLastResort(params: {
   }
 
   const isVision = Boolean(images && images.length > 0);
-  let candidateModels: string[];
 
   if (isVision && images) {
     const contentParts: Array<
@@ -677,42 +874,64 @@ async function* callGroqLastResort(params: {
       if (parseDataUrl(img)) contentParts.push({ type: 'image_url', image_url: { url: img } });
     }
     messages.push({ role: 'user', content: contentParts });
-    candidateModels = ['qwen/qwen3.8-27b', 'llama-3.2-11b-vision-preview'];
   } else {
     messages.push({ role: 'user', content: prompt });
-    candidateModels = ['openai/gpt-oss-120b', 'llama-3.1-8b-instant'];
   }
+
+  const candidateModels = resolveGroqCandidateModels(prompt, classification, isVision);
 
   let lastError: string | null = null;
   let streamedAny = false;
 
   for (const modelName of candidateModels) {
     if (signal?.aborted) break;
-    const { controller, cleanup } = createLinkedController(18000, signal);
+    const { controller, cleanup } = createLinkedController(GEMINI_TOTAL_STREAM_TIMEOUT_MS, signal);
+    let receivedFirstToken = false;
+    let ttftTimedOut = false;
+    let ttftTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      if (!receivedFirstToken) {
+        ttftTimedOut = true;
+        controller.abort();
+      }
+    }, TTFT_TIMEOUT_MS);
+    const clearTtft = () => {
+      if (ttftTimer !== null) {
+        clearTimeout(ttftTimer);
+        ttftTimer = null;
+      }
+    };
+
     try {
+      const requestPayload = buildGroqRequestOptions({
+        modelName,
+        messages,
+        classification,
+        maxTokens,
+      });
       const completion = await client.chat.completions.create(
-        {
-          model: modelName,
-          messages: messages as Parameters<typeof client.chat.completions.create>[0]['messages'],
-          temperature: classification.intent === 'code' ? 0.35 : 0.5,
-          max_tokens: maxTokens,
-          stream: true,
-        },
+        requestPayload,
         { signal: controller.signal }
       );
 
       for await (const chunk of completion) {
         const text = chunk.choices?.[0]?.delta?.content || '';
         if (text) {
+          if (!receivedFirstToken) {
+            receivedFirstToken = true;
+            clearTtft();
+          }
           streamedAny = true;
           yield text;
         }
       }
       if (streamedAny) return;
     } catch (err) {
-      lastError = `${modelName}: ${extractErrorMessage(err)}`;
+      lastError = `${modelName}: ${
+        ttftTimedOut ? `TTFT timeout (${TTFT_TIMEOUT_MS}ms)` : extractErrorMessage(err)
+      }`;
       continue;
     } finally {
+      clearTtft();
       cleanup();
     }
   }
@@ -826,6 +1045,7 @@ export async function* routeAndStream(params: {
   prompt: string;
   mode?: string;
   history?: HistoryEntry[];
+  historyPromise?: Promise<HistoryEntry[]>;
   images?: string[] | null;
   timezone?: string;
   locale?: string;
@@ -838,6 +1058,7 @@ export async function* routeAndStream(params: {
     prompt,
     mode = 'auto',
     history = [],
+    historyPromise,
     images = null,
     timezone = 'UTC',
     locale = 'es-DO',
@@ -877,13 +1098,42 @@ export async function* routeAndStream(params: {
 
   let learnedEntries: KnowledgeEntry[] = [];
   let userCorrectionEntry: KnowledgeEntry | null = null;
+  let resolvedHistory: HistoryEntry[] = history;
 
-  if (!skipCriticalPipeline) {
+  if (skipCriticalPipeline) {
+    if (historyPromise) {
+      resolvedHistory = await historyPromise;
+    }
+  } else {
     // 1. Detectar si el usuario está enseñando o corrigiendo un dato (Contrato 3 & 5)
     const correction = detectUserCorrection(prompt);
-    const budgetBefore = await store.getBudgetStatus(userId, isAuthenticated);
+    const shouldCheckLiveWeb =
+      classification.requiresLiveSearch &&
+      classification.intent === 'text' &&
+      (!correction.isCorrection || prompt.trim().endsWith('?')) &&
+      !signal?.aborted;
+    const volatility = shouldCheckLiveWeb ? detectVolatility(prompt) : 'durable';
 
-    if (correction.isCorrection && !budgetBefore.correctionExhausted) {
+    // Paralelizar lecturas independientes de Turso (historial + presupuesto + memoria + caché web)
+    const [loadedHistory, budget, retrieved, cached] = await Promise.all([
+      historyPromise ? historyPromise : Promise.resolve(history),
+      store.getBudgetStatus(userId, isAuthenticated),
+      store.retrieveRelevant({
+        userId,
+        query: prompt,
+        limit: 5,
+        geminiApiKey: keys?.geminiKey,
+      }),
+      shouldCheckLiveWeb
+        ? store.getCachedVerification<CachedWebPackage>(prompt, volatility, timezone)
+        : Promise.resolve(null),
+    ]);
+
+    resolvedHistory = loadedHistory;
+    learnedEntries = retrieved.entries;
+    evalRetrievedCount = learnedEntries.length;
+
+    if (correction.isCorrection && !budget.correctionExhausted) {
       try {
         const upserted = await store.upsertKnowledge({
           userId,
@@ -897,21 +1147,11 @@ export async function* routeAndStream(params: {
           geminiApiKey: keys?.geminiKey,
         });
         userCorrectionEntry = upserted.entry;
-        await store.consumeBudget(userId, 'corrections_used', 1);
+        void store.consumeBudget(userId, 'corrections_used', 1).catch(() => {});
       } catch {
         // Ignorar si la corrección fue bloqueada por inyección
       }
     }
-
-    // 2. Recuperar memoria aprendida vigente (gemini-embedding-2 -> FTS5 fallback)
-    const retrieved = await store.retrieveRelevant({
-      userId,
-      query: prompt,
-      limit: 5,
-      geminiApiKey: keys?.geminiKey,
-    });
-    learnedEntries = retrieved.entries;
-    evalRetrievedCount = learnedEntries.length;
 
     if (userCorrectionEntry && !learnedEntries.some((e) => e.id === userCorrectionEntry?.id)) {
       learnedEntries = [userCorrectionEntry, ...learnedEntries];
@@ -930,16 +1170,8 @@ export async function* routeAndStream(params: {
       learnedMemoryBlock = `\n\nMEMORIA DINÁMICA APRENDIDA (conocimiento vigente de sesiones previas):\n${memLines.join('\n')}`;
     }
 
-    // 3. Investigación web crítica + Pre-triage + Judge + Segunda pasada acotada
-    if (
-      classification.requiresLiveSearch &&
-      classification.intent === 'text' &&
-      (!userCorrectionEntry || prompt.trim().endsWith('?')) &&
-      !signal?.aborted
-    ) {
-      const volatility = detectVolatility(prompt);
-      const cached = await store.getCachedVerification<CachedWebPackage>(prompt, volatility, timezone);
-
+    // 3. Investigación web crítica + Pre-triage determinista (<1ms) + Judge asíncrono post-respuesta
+    if (shouldCheckLiveWeb && (!userCorrectionEntry || prompt.trim().endsWith('?')) && !signal?.aborted) {
       if (cached) {
         evalCacheHit = true;
         activeWebItems = cached.payload.items;
@@ -960,213 +1192,216 @@ export async function* routeAndStream(params: {
           label: derived.label,
           tier: derived.tier,
         };
-      } else {
-        const budget = await store.getBudgetStatus(userId, isAuthenticated);
+      } else if (!budget.searchExhausted) {
+        yield { type: 'researching' };
+        void store.consumeBudget(userId, 'searches_used', 1).catch(() => {});
 
-        if (!budget.searchExhausted) {
-          yield { type: 'researching' };
-          await store.consumeBudget(userId, 'searches_used', 1);
+        const pass1Start = Date.now();
+        const pass1 = await fetchLiveWebContext(prompt, { timezone, signal });
+        const pass1ElapsedMs = Date.now() - pass1Start;
 
-          const pass1 = await fetchLiveWebContext(prompt, { timezone, signal });
-          if (pass1 && pass1.items.length > 0) {
-            let workingItems = pass1.items;
-            activeInjectionBlocked += pass1.injectionBlockedCount;
+        if (pass1 && pass1.items.length > 0) {
+          let workingItems = pass1.items;
+          activeInjectionBlocked += pass1.injectionBlockedCount;
 
-            const preTriage1 = deterministicPreTriage(workingItems, prompt);
-            let workingConf = calculateConfidence({
-              sourceType: 'web_verified',
-              domains: workingItems.map((i) => i.domain || i.uri),
-              independentSourceCount: preTriage1.independentDomains.length,
-              publishedTimestamps: workingItems.map((i) => i.timestamp),
-              volatility,
-              hasSummariesRatio:
-                workingItems.filter((i) => Boolean(i.description)).length / workingItems.length,
-              hasExcerptsRatio:
-                workingItems.filter((i) => Boolean(i.excerpt)).length / workingItems.length,
-              alignedClaimsRatio: preTriage1.alignedClaimsRatio,
-              contradictions: preTriage1.deterministicContradictions,
+          const preTriage1 = deterministicPreTriage(workingItems, prompt);
+          let workingConf = calculateConfidence({
+            sourceType: 'web_verified',
+            domains: workingItems.map((i) => i.domain || i.uri),
+            independentSourceCount: preTriage1.independentDomains.length,
+            publishedTimestamps: workingItems.map((i) => i.timestamp),
+            volatility,
+            hasSummariesRatio:
+              workingItems.filter((i) => Boolean(i.description)).length / workingItems.length,
+            hasExcerptsRatio:
+              workingItems.filter((i) => Boolean(i.excerpt)).length / workingItems.length,
+            alignedClaimsRatio: preTriage1.alignedClaimsRatio,
+            contradictions: preTriage1.deterministicContradictions,
+          });
+
+          // Contrato 9 + Contrato 8: segunda búsqueda solo si conf < 0.55, bajo 80% presupuesto,
+          // pass1 devolvió < 3 evidencias útiles y pass1 duró <= 2800ms
+          if (
+            shouldRunSecondSearchPass({
+              workingConfidence: workingConf,
+              allowSecondPass: budget.allowSecondPass,
+              pass1Items: workingItems,
+              pass1ElapsedMs,
+              aborted: signal?.aborted,
+            })
+          ) {
+            evalSecondPassUsed = true;
+            void store.consumeBudget(userId, 'searches_used', 1).catch(() => {});
+            const pass2 = await fetchLiveWebContext(prompt, {
+              timezone,
+              signal,
+              isReformulation: true,
             });
 
-            // Contrato 9 + Contrato 8: segunda búsqueda si conf < 0.55 y bajo 80% presupuesto
-            if (workingConf < 0.55 && budget.allowSecondPass && !signal?.aborted) {
-              evalSecondPassUsed = true;
-              await store.consumeBudget(userId, 'searches_used', 1);
-              const pass2 = await fetchLiveWebContext(prompt, {
-                timezone,
-                signal,
-                isReformulation: true,
+            if (pass2 && pass2.items.length > 0) {
+              activeInjectionBlocked += pass2.injectionBlockedCount;
+              const merged = mergeAndRerankResults(
+                workingItems,
+                pass2.items,
+                extractQueryTokens(prompt)
+              );
+              const preTriageMerged = deterministicPreTriage(merged, prompt);
+              const mergedConf = calculateConfidence({
+                sourceType: 'web_verified',
+                domains: merged.map((i) => i.domain || i.uri),
+                independentSourceCount: preTriageMerged.independentDomains.length,
+                publishedTimestamps: merged.map((i) => i.timestamp),
+                volatility,
+                hasSummariesRatio:
+                  merged.filter((i) => Boolean(i.description)).length / merged.length,
+                hasExcerptsRatio:
+                  merged.filter((i) => Boolean(i.excerpt)).length / merged.length,
+                alignedClaimsRatio: preTriageMerged.alignedClaimsRatio,
+                contradictions: preTriageMerged.deterministicContradictions,
               });
 
-              if (pass2 && pass2.items.length > 0) {
-                activeInjectionBlocked += pass2.injectionBlockedCount;
-                const merged = mergeAndRerankResults(
-                  workingItems,
-                  pass2.items,
-                  extractQueryTokens(prompt)
-                );
-                const preTriageMerged = deterministicPreTriage(merged, prompt);
-                const mergedConf = calculateConfidence({
-                  sourceType: 'web_verified',
-                  domains: merged.map((i) => i.domain || i.uri),
-                  independentSourceCount: preTriageMerged.independentDomains.length,
-                  publishedTimestamps: merged.map((i) => i.timestamp),
-                  volatility,
-                  hasSummariesRatio:
-                    merged.filter((i) => Boolean(i.description)).length / merged.length,
-                  hasExcerptsRatio:
-                    merged.filter((i) => Boolean(i.excerpt)).length / merged.length,
-                  alignedClaimsRatio: preTriageMerged.alignedClaimsRatio,
-                  contradictions: preTriageMerged.deterministicContradictions,
-                });
-
-                if (shouldAdoptSecondPass(workingConf, mergedConf)) {
-                  workingItems = merged.slice(0, 7);
-                  workingConf = mergedConf;
-                } else {
-                  evalSecondPassDiscarded = true;
-                }
+              if (shouldAdoptSecondPass(workingConf, mergedConf)) {
+                workingItems = merged.slice(0, 7);
+                workingConf = mergedConf;
               } else {
                 evalSecondPassDiscarded = true;
               }
+            } else {
+              evalSecondPassDiscarded = true;
             }
-
-            const finalPreTriage = deterministicPreTriage(workingItems, prompt);
-            let contradictions: ContradictionItem[] = [...finalPreTriage.deterministicContradictions];
-            let consensus: ConsensusStatus = finalPreTriage.suspectedConflict
-              ? 'conflicting'
-              : finalPreTriage.independentDomains.length >= 2
-              ? 'unanimous'
-              : 'partial';
-
-            // Contrato 1 & 8: LLM Judge (Groq openai/gpt-oss-120b -> gemini-3.1-flash-lite) solo si pre-triage lo pide y hay cuota
-            const budgetForJudge = await store.getBudgetStatus(userId, isAuthenticated);
-            if (finalPreTriage.needsLlmJudge && !budgetForJudge.judgeExhausted && !signal?.aborted) {
-              await store.consumeBudget(userId, 'judge_calls_used', 1);
-              const verdict = await evaluateWithCriticalJudge({
-                prompt,
-                items: workingItems,
-                signal,
-                groqKey: keys?.groqKey,
-                geminiKey: keys?.geminiKey,
-              });
-              if (verdict) {
-                activeJudgeVerdict = verdict;
-                consensus = verdict.consensus;
-                if (verdict.contradictions.length > 0) {
-                  contradictions = verdict.contradictions;
-                }
-              }
-            }
-
-            evalConfidence = calculateConfidence({
-              sourceType: 'web_verified',
-              domains: workingItems.map((i) => i.domain || i.uri),
-              independentSourceCount: finalPreTriage.independentDomains.length,
-              publishedTimestamps: workingItems.map((i) => i.timestamp),
-              volatility,
-              hasSummariesRatio:
-                workingItems.filter((i) => Boolean(i.description)).length / workingItems.length,
-              hasExcerptsRatio:
-                workingItems.filter((i) => Boolean(i.excerpt)).length / workingItems.length,
-              alignedClaimsRatio:
-                consensus === 'unanimous' ? 0.95 : consensus === 'partial' ? 0.72 : 0.40,
-              contradictions,
-            });
-
-            activeWebItems = workingItems;
-            evalSourceCount = workingItems.length;
-            evalContradictionCount = contradictions.length;
-
-            const formatted = formatEvidenceToContextBlock(workingItems);
-            webContextBlock = formatted.contextBlock;
-            activeInjectionBlocked += formatted.injectionBlockedCount;
-            collectedSources.push(...formatted.sources);
-
-            // Contratos 4 & 5: corroborar o marcar en disputa correcciones previas del usuario
-            let disputedEntryOut: VerificationPayload['disputedEntry'] = null;
-            const existingUserCorr = learnedEntries.find((e) => e.sourceType === 'user_correction');
-            if (existingUserCorr && !userCorrectionEntry) {
-              const highAuthSource = workingItems.find(
-                (it) => getDomainAuthorityWeight(it.uri) >= 0.75
-              );
-              if (contradictions.length > 0 && highAuthSource) {
-                const marked = await store.markDisputed(existingUserCorr.id, {
-                  webClaim: highAuthSource.title,
-                  webSource: extractDomain(highAuthSource.uri),
-                  webUrl: highAuthSource.uri,
-                  detectedAt: new Date().toISOString(),
-                });
-                if (marked) {
-                  disputedEntryOut = {
-                    id: marked.id,
-                    statement: marked.statement,
-                    disputeReason: `Fuente ${extractDomain(highAuthSource.uri)} reporta información contraria.`,
-                    webEvidenceUrl: highAuthSource.uri,
-                  };
-                }
-              } else if (evalConfidence >= 0.70 && contradictions.length === 0) {
-                await store.corroborateEntry(existingUserCorr.id, evalConfidence);
-              }
-            }
-
-            const derived = deriveConfidenceLabel(
-              disputedEntryOut ? 0.40 : evalConfidence,
-              'web_verified',
-              Boolean(disputedEntryOut)
-            );
-
-            verificationPayload = {
-              confidence: disputedEntryOut ? 0.40 : evalConfidence,
-              sourceType: disputedEntryOut ? 'mixed' : 'web_verified',
-              consensus,
-              contradictions,
-              disputedEntry: disputedEntryOut,
-              showUi: shouldShowConfidenceUi(userId),
-              label: derived.label,
-              tier: derived.tier,
-            };
-
-            const cachePkg: CachedWebPackage = {
-              items: workingItems,
-              sources: formatted.sources,
-              contextBlock: webContextBlock,
-              consensus,
-              contradictions,
-              confidence: evalConfidence,
-              judgeVerdict: activeJudgeVerdict,
-            };
-            await store.setCachedVerification(prompt, volatility, timezone, cachePkg, evalConfidence);
-          } else if (userCorrectionEntry) {
-            evalConfidence = userCorrectionEntry.confidence;
-            const derived = deriveConfidenceLabel(
-              userCorrectionEntry.confidence,
-              userCorrectionEntry.sourceType,
-              userCorrectionEntry.disputed
-            );
-            verificationPayload = {
-              confidence: userCorrectionEntry.confidence,
-              sourceType: userCorrectionEntry.sourceType,
-              consensus: 'partial',
-              contradictions: [],
-              showUi: shouldShowConfidenceUi(userId),
-              label: derived.label,
-              tier: derived.tier,
-            };
-          } else {
-            evalConfidence = 0.35;
-            const derived = deriveConfidenceLabel(evalConfidence, 'web_verified', false);
-            verificationPayload = {
-              confidence: evalConfidence,
-              sourceType: 'web_verified',
-              consensus: 'insufficient',
-              contradictions: [],
-              showUi: shouldShowConfidenceUi(userId),
-              label: derived.label,
-              tier: derived.tier,
-            };
           }
+
+          const finalPreTriage = deterministicPreTriage(workingItems, prompt);
+          let contradictions: ContradictionItem[] = [...finalPreTriage.deterministicContradictions];
+          let consensus: ConsensusStatus = finalPreTriage.suspectedConflict
+            ? 'conflicting'
+            : finalPreTriage.independentDomains.length >= 2
+            ? 'unanimous'
+            : 'partial';
+
+          // LLM Judge solo bloquea inline si el usuario pidió explícitamente modo profundo o verificación estricta;
+          // en el flujo estándar se difiere al worker asíncrono post-respuesta para no bloquear el primer token.
+          if (
+            shouldRunInlineJudge(prompt, mode) &&
+            finalPreTriage.needsLlmJudge &&
+            !budget.judgeExhausted &&
+            !signal?.aborted
+          ) {
+            void store.consumeBudget(userId, 'judge_calls_used', 1).catch(() => {});
+            const verdict = await evaluateWithCriticalJudge({
+              prompt,
+              items: workingItems,
+              signal,
+              groqKey: keys?.groqKey,
+              geminiKey: keys?.geminiKey,
+            });
+            if (verdict) {
+              activeJudgeVerdict = verdict;
+              consensus = verdict.consensus;
+              if (verdict.contradictions.length > 0) {
+                contradictions = verdict.contradictions;
+              }
+            }
+          }
+
+          evalConfidence = calculateConfidence({
+            sourceType: 'web_verified',
+            domains: workingItems.map((i) => i.domain || i.uri),
+            independentSourceCount: finalPreTriage.independentDomains.length,
+            publishedTimestamps: workingItems.map((i) => i.timestamp),
+            volatility,
+            hasSummariesRatio:
+              workingItems.filter((i) => Boolean(i.description)).length / workingItems.length,
+            hasExcerptsRatio:
+              workingItems.filter((i) => Boolean(i.excerpt)).length / workingItems.length,
+            alignedClaimsRatio:
+              consensus === 'unanimous' ? 0.95 : consensus === 'partial' ? 0.72 : 0.40,
+            contradictions,
+          });
+
+          activeWebItems = workingItems;
+          evalSourceCount = workingItems.length;
+          evalContradictionCount = contradictions.length;
+
+          const formatted = formatEvidenceToContextBlock(workingItems);
+          webContextBlock = formatted.contextBlock;
+          activeInjectionBlocked += formatted.injectionBlockedCount;
+          collectedSources.push(...formatted.sources);
+
+          // Contratos 4 & 5: corroborar o marcar en disputa correcciones previas del usuario
+          let disputedEntryOut: VerificationPayload['disputedEntry'] = null;
+          const existingUserCorr = learnedEntries.find((e) => e.sourceType === 'user_correction');
+          if (existingUserCorr && !userCorrectionEntry) {
+            const highAuthSource = workingItems.find(
+              (it) => getDomainAuthorityWeight(it.uri) >= 0.75
+            );
+            if (contradictions.length > 0 && highAuthSource) {
+              const marked = await store.markDisputed(existingUserCorr.id, {
+                webClaim: highAuthSource.title,
+                webSource: extractDomain(highAuthSource.uri),
+                webUrl: highAuthSource.uri,
+                detectedAt: new Date().toISOString(),
+              });
+              if (marked) {
+                disputedEntryOut = {
+                  id: marked.id,
+                  statement: marked.statement,
+                  disputeReason: `Fuente ${extractDomain(highAuthSource.uri)} reporta información contraria.`,
+                  webEvidenceUrl: highAuthSource.uri,
+                };
+              }
+            } else if (evalConfidence >= 0.70 && contradictions.length === 0) {
+              void store.corroborateEntry(existingUserCorr.id, evalConfidence).catch(() => {});
+            }
+          }
+
+          const derived = deriveConfidenceLabel(
+            disputedEntryOut ? 0.40 : evalConfidence,
+            'web_verified',
+            Boolean(disputedEntryOut)
+          );
+
+          verificationPayload = {
+            confidence: disputedEntryOut ? 0.40 : evalConfidence,
+            sourceType: disputedEntryOut ? 'mixed' : 'web_verified',
+            consensus,
+            contradictions,
+            disputedEntry: disputedEntryOut,
+            showUi: shouldShowConfidenceUi(userId),
+            label: derived.label,
+            tier: derived.tier,
+          };
+
+          const cachePkg: CachedWebPackage = {
+            items: workingItems,
+            sources: formatted.sources,
+            contextBlock: webContextBlock,
+            consensus,
+            contradictions,
+            confidence: evalConfidence,
+            judgeVerdict: activeJudgeVerdict,
+          };
+          void store
+            .setCachedVerification(prompt, volatility, timezone, cachePkg, evalConfidence)
+            .catch(() => {});
+        } else if (userCorrectionEntry) {
+          evalConfidence = userCorrectionEntry.confidence;
+          const derived = deriveConfidenceLabel(
+            userCorrectionEntry.confidence,
+            userCorrectionEntry.sourceType,
+            userCorrectionEntry.disputed
+          );
+          verificationPayload = {
+            confidence: userCorrectionEntry.confidence,
+            sourceType: userCorrectionEntry.sourceType,
+            consensus: 'partial',
+            contradictions: [],
+            showUi: shouldShowConfidenceUi(userId),
+            label: derived.label,
+            tier: derived.tier,
+          };
         } else {
-          evalConfidence = 0.40;
+          evalConfidence = 0.35;
           const derived = deriveConfidenceLabel(evalConfidence, 'web_verified', false);
           verificationPayload = {
             confidence: evalConfidence,
@@ -1174,12 +1409,24 @@ export async function* routeAndStream(params: {
             consensus: 'insufficient',
             contradictions: [],
             showUi: shouldShowConfidenceUi(userId),
-            label: 'Límite diario web alcanzado',
+            label: derived.label,
             tier: derived.tier,
           };
-          criticalEvaluationBlock =
-            '\n\nEVALUACIÓN CRÍTICA: El usuario alcanzó su límite diario de búsqueda web. Responde con honestidad usando solo la memoria aprendida vigente y aclara si faltan datos en tiempo real.';
         }
+      } else {
+        evalConfidence = 0.40;
+        const derived = deriveConfidenceLabel(evalConfidence, 'web_verified', false);
+        verificationPayload = {
+          confidence: evalConfidence,
+          sourceType: 'web_verified',
+          consensus: 'insufficient',
+          contradictions: [],
+          showUi: shouldShowConfidenceUi(userId),
+          label: 'Límite diario web alcanzado',
+          tier: derived.tier,
+        };
+        criticalEvaluationBlock =
+          '\n\nEVALUACIÓN CRÍTICA: El usuario alcanzó su límite diario de búsqueda web. Responde con honestidad usando solo la memoria aprendida vigente y aclara si faltan datos en tiempo real.';
       }
     } else if (userCorrectionEntry || learnedEntries.length > 0) {
       const primaryMem = userCorrectionEntry || learnedEntries[0];
@@ -1257,7 +1504,8 @@ export async function* routeAndStream(params: {
         () =>
           callGemini({
             prompt,
-            history,
+            mode,
+            history: resolvedHistory,
             images,
             classification,
             systemInstruction,
@@ -1275,7 +1523,7 @@ export async function* routeAndStream(params: {
         () =>
           callOpenRouter({
             prompt,
-            history,
+            history: resolvedHistory,
             classification,
             systemInstruction,
             apiKey: keys?.openrouterKey,
@@ -1287,7 +1535,8 @@ export async function* routeAndStream(params: {
         () =>
           callGemini({
             prompt,
-            history,
+            mode,
+            history: resolvedHistory,
             images: null,
             classification,
             systemInstruction,
@@ -1301,7 +1550,7 @@ export async function* routeAndStream(params: {
         () =>
           callGroqLastResort({
             prompt,
-            history,
+            history: resolvedHistory,
             images: null,
             classification,
             systemInstruction,
