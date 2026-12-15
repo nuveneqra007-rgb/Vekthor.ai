@@ -16,6 +16,12 @@ import {
   wrapUntrustedSource,
   type SearchEvidenceItem,
 } from './critical.ts';
+import {
+  collectSearchProvidersWithEarlyExit,
+  isSafePublicUrl,
+  SEARCH_EARLY_EXIT_CONFIG,
+  shouldFetchArticleExcerpts,
+} from './search.ts';
 
 test('normalizeCacheKey normalizes accents, typos, stopwords, and token ordering', () => {
   const a = normalizeCacheKey('¿Oye Vekthor, cuándo juegan las Agulas Cibaenas hoy 29 de noviembre?', 'sports_event', 'America/Santo_Domingo');
@@ -196,4 +202,104 @@ test('CONFIDENCE_UI_ROLLOUT_PCT is 100 and shouldShowConfidenceUi returns true f
   for (const id of ['anonymous', 'usr_a', 'usr_123456', 'usr_zzzz9999', 'test_user']) {
     assert.equal(shouldShowConfidenceUi(id), true);
   }
+});
+
+test('isSafePublicUrl blocks SSRF targets (loopback, private IPv4/IPv6, metadata, non-http) and allows public URLs', () => {
+  const blockedUrls = [
+    'http://127.0.0.1',
+    'http://127.0.0.1:8080/admin',
+    'http://localhost:3000',
+    'http://api.localhost/secret',
+    'http://printer.local/status',
+    'http://metadata.google.internal/computeMetadata/v1/',
+    'http://0.0.0.0/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.1',
+    'http://172.16.0.1',
+    'http://172.31.255.254',
+    'http://192.168.1.1',
+    'http://[::1]/',
+    'http://[fc00::1]/',
+    'http://[fd12:3456::1]/',
+    'http://[fe80::1]/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://[::ffff:10.0.0.1]/',
+    'http://[::ffff:169.254.169.254]/',
+    'file:///etc/passwd',
+    'data:text/html,<script>alert(1)</script>',
+    'ftp://reuters.com/news',
+  ];
+
+  for (const url of blockedUrls) {
+    assert.equal(isSafePublicUrl(url), false, `Expected isSafePublicUrl("${url}") to be false`);
+  }
+
+  const allowedUrls = [
+    'https://reuters.com/news',
+    'https://www.espn.com.do/beisbol/nota',
+    'http://172.32.0.1/public-article',
+  ];
+
+  for (const url of allowedUrls) {
+    assert.equal(isSafePublicUrl(url), true, `Expected isSafePublicUrl("${url}") to be true`);
+  }
+});
+
+test('collectSearchProvidersWithEarlyExit returns quickly after grace window and aborts slow stragglers', async () => {
+  assert.deepEqual(SEARCH_EARLY_EXIT_CONFIG, {
+    MIN_USEFUL_RESULTS: 3,
+    GRACE_WINDOW_MS: 350,
+    MAX_TOTAL_WAIT_MS: 2400,
+    MIN_DESCRIPTIONS_TO_SKIP_EXCERPTS: 3,
+  });
+
+  const makeItem = (idx: number, desc = 'Resumen'): SearchEvidenceItem => ({
+    title: `Noticia verificada ${idx}`,
+    uri: `https://reuters.com/news/${idx}`,
+    description: desc,
+    pubDate: '2026-12-14',
+    timestamp: Date.now(),
+    isDirectPublisher: true,
+  });
+
+  let slowProviderAborted = false;
+  const startedAt = Date.now();
+
+  const items = await collectSearchProvidersWithEarlyExit({
+    minUsefulResults: 3,
+    graceWindowMs: 40,
+    maxTotalWaitMs: 600,
+    providers: [
+      // Fast provider returns 3 useful items immediately
+      async () => [makeItem(1), makeItem(2), makeItem(3)],
+      // Secondary fast provider finishes within grace window
+      async () => {
+        await new Promise((r) => setTimeout(r, 15));
+        return [makeItem(4)];
+      },
+      // Slow straggler would take 500ms -> should be aborted on early-exit
+      async (providerSignal) =>
+        new Promise<SearchEvidenceItem[]>((resolve) => {
+          const t = setTimeout(() => resolve([makeItem(99)]), 500);
+          providerSignal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(t);
+              slowProviderAborted = true;
+              resolve([]);
+            },
+            { once: true }
+          );
+        }),
+    ],
+  });
+
+  const elapsed = Date.now() - startedAt;
+  assert.equal(items.length, 4);
+  assert.equal(slowProviderAborted, true);
+  assert.ok(elapsed < 300, `Expected early exit well below maxTotalWaitMs, took ${elapsed}ms`);
+
+  // Skip excerpts when >= 3 items already have non-empty descriptions
+  assert.equal(shouldFetchArticleExcerpts([makeItem(1), makeItem(2), makeItem(3)]), false);
+  assert.equal(shouldFetchArticleExcerpts([makeItem(1), makeItem(2), makeItem(3, '')]), true);
 });

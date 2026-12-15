@@ -118,18 +118,27 @@ const USER_ID_REGEX = /^usr_[a-f0-9]{16,32}$/;
 const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_IMAGE_BASE64_LENGTH = 7_200_000; // ~5 MB binario por imagen en Base64
 
-function getSessionSecret(): string {
-  const explicit = (process.env.SESSION_SECRET || '').trim();
+export function resolveSessionSecret(
+  env: NodeJS.ProcessEnv = process.env,
+  warn: (message: string) => void = console.warn
+): string {
+  const explicit = (env.SESSION_SECRET || '').trim();
   if (explicit) return explicit;
-  const seed =
-    process.env.GEMINI_API_KEY ||
-    process.env.GROQ_API_KEY ||
-    process.env.OPENROUTER_API_KEY ||
-    'vekthor-local-dev-secret';
-  return createHash('sha256').update(`vekthor_session_hmac::${seed}`).digest('hex');
+
+  const isProduction = Boolean(env.VERCEL) || env.NODE_ENV === 'production';
+  if (isProduction) {
+    warn(
+      '[Security] SESSION_SECRET no está configurada en producción. Usando un secreto criptográfico efímero generado al iniciar; configura SESSION_SECRET en las variables de entorno de Vercel.'
+    );
+    return randomBytes(32).toString('hex');
+  }
+
+  return createHash('sha256')
+    .update('vekthor_session_hmac::vekthor-local-dev-secret')
+    .digest('hex');
 }
 
-const SESSION_SECRET = getSessionSecret();
+const SESSION_SECRET = resolveSessionSecret();
 
 function signUserId(userId: string): string {
   const sig = createHmac('sha256', SESSION_SECRET).update(userId).digest('hex');

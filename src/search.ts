@@ -20,6 +20,16 @@ export const SEARCH_TIMEOUTS_MS = {
   ARTICLE_EXCERPT: 1400,
 } as const;
 
+export const SEARCH_EARLY_EXIT_CONFIG = {
+  MIN_USEFUL_RESULTS: 3,
+  GRACE_WINDOW_MS: 350,
+  MAX_TOTAL_WAIT_MS: 2400,
+  MIN_DESCRIPTIONS_TO_SKIP_EXCERPTS: 3,
+} as const;
+
+export const MAX_ARTICLE_EXCERPT_BYTES = 250 * 1024; // 250 KB
+export const MAX_EXCERPT_REDIRECTS = 1;
+
 const STOP_WORDS = new Set([
   'vekthor', 'vector', 'nova', 'hola', 'oye', 'sabes', 'que', 'qué', 'cual', 'cuál', 'cuales', 'cuáles',
   'quien', 'quién', 'como', 'cómo', 'donde', 'dónde', 'cuando', 'cuándo', 'por',
@@ -139,28 +149,93 @@ function extractBingTargetUrl(rawLink: string): { uri: string; isDirect: boolean
   return { uri: rawLink, isDirect: false };
 }
 
-export function isSafeExternalUrl(rawUrl: string): boolean {
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const match = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return false;
+  const octets = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])];
+  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = octets;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 127) return true; // 127.0.0.0/8 (loopback)
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local & cloud metadata)
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+function isPrivateOrReservedIpv6(rawHost: string): boolean {
+  const ip = rawHost.toLowerCase().split('%')[0];
+  if (!ip.includes(':')) return false;
+
+  if (ip === '::' || ip === '::1') return true;
+  if (/^(0+:){7}0*[01]$/.test(ip)) return true;
+
+  // IPv4-mapped IPv6 in dotted form (e.g. ::ffff:127.0.0.1)
+  const v4DottedMatch = ip.match(/^(?:::ffff:|0:0:0:0:0:ffff:)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i);
+  if (v4DottedMatch) {
+    return isPrivateOrReservedIpv4(v4DottedMatch[1]);
+  }
+
+  // IPv4-mapped IPv6 in WHATWG normalized hex form (e.g. ::ffff:7f00:1 -> 127.0.0.1)
+  const v4HexMatch = ip.match(/^(?:::ffff:|0:0:0:0:0:ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (v4HexMatch) {
+    const hi = parseInt(v4HexMatch[1], 16);
+    const lo = parseInt(v4HexMatch[2], 16);
+    const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    return isPrivateOrReservedIpv4(dotted);
+  }
+
+  const firstGroupHex = ip.split(':')[0];
+  if (firstGroupHex) {
+    const firstGroup = parseInt(firstGroupHex, 16);
+    if (Number.isFinite(firstGroup)) {
+      if ((firstGroup & 0xfe00) === 0xfc00) return true; // fc00::/7 (ULA private)
+      if ((firstGroup & 0xffc0) === 0xfe80) return true; // fe80::/10 (link-local)
+      if ((firstGroup & 0xff00) === 0xff00) return true; // ff00::/8 (multicast)
+    }
+  }
+
+  return false;
+}
+
+export function isSafePublicUrl(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
-    const host = u.hostname.toLowerCase();
+
+    const rawHost = u.hostname.toLowerCase().replace(/\.$/, '');
+    if (!rawHost) return false;
+
+    const host =
+      rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+    if (!host) return false;
+
     if (
       host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '0.0.0.0' ||
-      host === '169.254.169.254' ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      host.startsWith('172.16.') ||
+      host.endsWith('.localhost') ||
       host.endsWith('.local') ||
-      host.endsWith('.internal')
+      host.endsWith('.internal') ||
+      host === '0.0.0.0'
     ) {
       return false;
     }
+
+    if (isPrivateOrReservedIpv4(host)) return false;
+    if (isPrivateOrReservedIpv6(host)) return false;
+
     return true;
   } catch {
     return false;
   }
+}
+
+export function isSafeExternalUrl(rawUrl: string): boolean {
+  return isSafePublicUrl(rawUrl);
 }
 
 async function fetchTavilyOfficial(query: string, signal?: AbortSignal): Promise<SearchEvidenceItem[]> {
@@ -332,8 +407,37 @@ async function fetchBingNewsRss(
   }
 }
 
+async function readLimitedResponseText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    const text = await res.text();
+    return text.slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let output = '';
+  try {
+    while (totalBytes < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - totalBytes;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      totalBytes += slice.byteLength;
+      output += decoder.decode(slice, { stream: true });
+      if (totalBytes >= maxBytes) {
+        void reader.cancel().catch(() => {});
+        break;
+      }
+    }
+    output += decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+  return output;
+}
+
 async function fetchArticleExcerpt(url: string, signal?: AbortSignal): Promise<string> {
-  if (!isSafeExternalUrl(url)) return '';
+  if (!isSafePublicUrl(url)) return '';
   const controller = new AbortController();
   const onParentAbort = () => controller.abort();
   if (signal) {
@@ -343,19 +447,53 @@ async function fetchArticleExcerpt(url: string, signal?: AbortSignal): Promise<s
   const timer = setTimeout(() => controller.abort(), SEARCH_TIMEOUTS_MS.ARTICLE_EXCERPT);
 
   try {
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; VekthorAI/2.0)',
-        Accept: 'text/html,application/xhtml+xml',
-      },
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    if (!res.ok) return '';
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('text/html')) return '';
+    let currentUrl = url;
+    let res: Response | null = null;
 
-    const html = (await res.text()).slice(0, 120_000);
+    for (let hop = 0; hop <= MAX_EXCERPT_REDIRECTS; hop++) {
+      if (!isSafePublicUrl(currentUrl)) return '';
+      const candidate = await fetch(currentUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; VekthorAI/2.0)',
+          Accept: 'text/html,application/xhtml+xml',
+        },
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+
+      if (candidate.status >= 300 && candidate.status < 400) {
+        const location = candidate.headers.get('location');
+        void candidate.body?.cancel().catch(() => {});
+        if (!location || hop >= MAX_EXCERPT_REDIRECTS) {
+          return '';
+        }
+        try {
+          const resolvedUrl = new URL(location, currentUrl).toString();
+          if (!isSafePublicUrl(resolvedUrl)) {
+            return '';
+          }
+          currentUrl = resolvedUrl;
+          continue;
+        } catch {
+          return '';
+        }
+      }
+
+      res = candidate;
+      break;
+    }
+
+    if (!res || !res.ok) {
+      void res?.body?.cancel().catch(() => {});
+      return '';
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('text/html')) {
+      void res.body?.cancel().catch(() => {});
+      return '';
+    }
+
+    const html = (await readLimitedResponseText(res, MAX_ARTICLE_EXCERPT_BYTES)).slice(0, 120_000);
     const cleanedHtml = html
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -425,6 +563,101 @@ export function formatEvidenceToContextBlock(items: SearchEvidenceItem[]): {
   };
 }
 
+export function shouldFetchArticleExcerpts(candidates: SearchEvidenceItem[]): boolean {
+  const describedCount = candidates.filter(
+    (item) => Boolean(item.description && item.description.trim().length > 0)
+  ).length;
+  return describedCount < SEARCH_EARLY_EXIT_CONFIG.MIN_DESCRIPTIONS_TO_SKIP_EXCERPTS;
+}
+
+export async function collectSearchProvidersWithEarlyExit(params: {
+  providers: Array<(providerSignal: AbortSignal) => Promise<SearchEvidenceItem[]>>;
+  signal?: AbortSignal;
+  minUsefulResults?: number;
+  graceWindowMs?: number;
+  maxTotalWaitMs?: number;
+}): Promise<SearchEvidenceItem[]> {
+  const {
+    providers,
+    signal,
+    minUsefulResults = SEARCH_EARLY_EXIT_CONFIG.MIN_USEFUL_RESULTS,
+    graceWindowMs = SEARCH_EARLY_EXIT_CONFIG.GRACE_WINDOW_MS,
+    maxTotalWaitMs = SEARCH_EARLY_EXIT_CONFIG.MAX_TOTAL_WAIT_MS,
+  } = params;
+
+  if (providers.length === 0 || signal?.aborted) {
+    return [];
+  }
+
+  return new Promise<SearchEvidenceItem[]>((resolve) => {
+    const internalController = new AbortController();
+    const deduped: SearchEvidenceItem[] = [];
+    const seenTitles = new Set<string>();
+    let remaining = providers.length;
+    let settled = false;
+    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+    let maxTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (graceTimer !== null) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+      if (maxTimer !== null) {
+        clearTimeout(maxTimer);
+        maxTimer = null;
+      }
+      if (signal) {
+        signal.removeEventListener('abort', onParentAbort);
+      }
+      if (remaining > 0 && !internalController.signal.aborted) {
+        internalController.abort();
+      }
+      resolve(deduped);
+    };
+
+    const onParentAbort = () => finish();
+    if (signal) {
+      if (signal.aborted) {
+        finish();
+        return;
+      }
+      signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+
+    maxTimer = setTimeout(finish, maxTotalWaitMs);
+
+    for (const runProvider of providers) {
+      Promise.resolve()
+        .then(() => runProvider(internalController.signal))
+        .then((items) => {
+          if (settled || !Array.isArray(items)) return;
+          for (const item of items) {
+            if (!item?.title || !item?.uri) continue;
+            const norm = item.title.toLowerCase().slice(0, 64);
+            if (seenTitles.has(norm)) continue;
+            seenTitles.add(norm);
+            deduped.push(item);
+          }
+          if (deduped.length >= minUsefulResults && graceTimer === null) {
+            graceTimer = setTimeout(finish, graceWindowMs);
+          }
+        })
+        .catch(() => {
+          // Fallo individual de proveedor no bloquea a los demás
+        })
+        .finally(() => {
+          remaining -= 1;
+          if (remaining <= 0) {
+            finish();
+          }
+        });
+    }
+  });
+}
+
 export async function fetchLiveWebContext(
   prompt: string,
   options: { timezone?: string; signal?: AbortSignal; isReformulation?: boolean } = {}
@@ -435,42 +668,40 @@ export async function fetchLiveWebContext(
 
   const countryCode = TIMEZONE_TO_COUNTRY[timezone] || 'US';
 
-  // Prioridad 1: API oficial Tavily si está configurada; Prioridad 2: RSS + extractos
-  const [tavilyItems, bingEs, bingEn, googleEn, googleEs] = await Promise.all([
-    fetchTavilyOfficial(esQuery, signal),
-    fetchBingNewsRss(esQuery, 'es-ES', signal),
-    fetchBingNewsRss(enQuery, 'en-US', signal),
-    fetchGoogleNewsRss(enQuery, 'en', countryCode, signal),
-    fetchGoogleNewsRss(esQuery, 'es', countryCode, signal),
-  ]);
-
-  const deduped: SearchEvidenceItem[] = [];
-  const seenTitles = new Set<string>();
-  for (const item of [...tavilyItems, ...bingEs, ...bingEn, ...googleEs, ...googleEn]) {
-    const norm = item.title.toLowerCase().slice(0, 64);
-    if (seenTitles.has(norm)) continue;
-    seenTitles.add(norm);
-    deduped.push(item);
-  }
+  // Lanzar los 5 proveedores en paralelo con corte temprano (Early-Exit):
+  // en cuanto lleguen >= 3 resultados útiles, esperar 350ms de gracia y abortar rezagados.
+  const deduped = await collectSearchProvidersWithEarlyExit({
+    signal,
+    providers: [
+      (s) => fetchTavilyOfficial(esQuery, s),
+      (s) => fetchBingNewsRss(esQuery, 'es-ES', s),
+      (s) => fetchBingNewsRss(enQuery, 'en-US', s),
+      (s) => fetchGoogleNewsRss(enQuery, 'en', countryCode, s),
+      (s) => fetchGoogleNewsRss(esQuery, 'es', countryCode, s),
+    ],
+  });
 
   if (deduped.length === 0) return null;
 
   deduped.sort((a, b) => b.timestamp - a.timestamp);
   const topCandidates = deduped.slice(0, 7);
 
-  const directToFetch = topCandidates
-    .filter((item) => item.isDirectPublisher && !item.description)
-    .slice(0, 2);
+  // Omitir fetchArticleExcerpt cuando ya hay >= 3 candidatos con resumen/descripción no vacía
+  if (shouldFetchArticleExcerpts(topCandidates)) {
+    const directToFetch = topCandidates
+      .filter((item) => item.isDirectPublisher && !item.description)
+      .slice(0, 2);
 
-  if (directToFetch.length > 0) {
-    await Promise.all(
-      directToFetch.map(async (item) => {
-        const excerpt = await fetchArticleExcerpt(item.uri, signal);
-        if (excerpt) {
-          item.excerpt = excerpt;
-        }
-      })
-    );
+    if (directToFetch.length > 0) {
+      await Promise.all(
+        directToFetch.map(async (item) => {
+          const excerpt = await fetchArticleExcerpt(item.uri, signal);
+          if (excerpt) {
+            item.excerpt = excerpt;
+          }
+        })
+      );
+    }
   }
 
   const { contextBlock, sources, injectionBlockedCount } = formatEvidenceToContextBlock(topCandidates);
