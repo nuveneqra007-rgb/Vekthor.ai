@@ -201,7 +201,7 @@ function resolveAuthenticatedUser(req: express.Request, res: express.Response): 
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(signed)}`,
     'Path=/',
     'HttpOnly',
-    isHttps ? 'SameSite=None' : 'SameSite=Lax',
+    'SameSite=Lax',
     'Max-Age=31536000',
   ];
   if (isHttps) {
