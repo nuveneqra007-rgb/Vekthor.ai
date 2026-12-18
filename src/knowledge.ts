@@ -929,7 +929,7 @@ export class KnowledgeStore {
     await this.ensureReady();
     const res = await this.client.execute({
       sql: `SELECT * FROM knowledge_entries
-            WHERE id = ? AND (user_id = ? OR scope = 'global')`,
+            WHERE id = ? AND user_id = ? AND scope = 'user'`,
       args: [entryId, userId] as InValue[],
     });
     if (!res.rows[0]) return null;
@@ -1025,7 +1025,7 @@ export class KnowledgeStore {
   public async deleteEntry(userId: string, entryId: string): Promise<boolean> {
     await this.ensureReady();
     const res = await this.client.execute({
-      sql: `DELETE FROM knowledge_entries WHERE id = ? AND (user_id = ? OR scope = 'global')`,
+      sql: `DELETE FROM knowledge_entries WHERE id = ? AND user_id = ? AND scope = 'user'`,
       args: [entryId, userId] as InValue[],
     });
     return Number(res.rowsAffected || 0) > 0;

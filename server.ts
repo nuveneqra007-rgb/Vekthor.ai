@@ -251,9 +251,19 @@ function checkRateLimit(key: string, maxRequests: number, windowMs: number): boo
 }
 
 function getClientIp(req: express.Request): string {
+  // Priorizar cabeceras confiables establecidas por el edge proxy (Vercel) sobre X-Forwarded-For falsificable
+  const vercelIp = req.headers['x-vercel-forwarded-for'];
+  if (typeof vercelIp === 'string' && vercelIp.trim()) {
+    return vercelIp.split(',')[0].trim().slice(0, 64);
+  }
+  const realIp = req.headers['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim().slice(0, 64);
+  }
   const forwarded = req.headers['x-forwarded-for'];
   if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim().slice(0, 64);
+    const parts = forwarded.split(',').map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1].slice(0, 64);
   }
   return (req.ip || 'unknown').slice(0, 64);
 }
@@ -308,6 +318,10 @@ apiRouter.use((req, res, next) => {
 });
 
 apiRouter.get('/health', (_req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    res.json({ status: 'online' });
+    return;
+  }
   const keys = (res.locals.byokKeys || {}) as ByokKeys;
   res.json({
     status: 'online',
@@ -320,7 +334,15 @@ apiRouter.get('/health', (_req, res) => {
   });
 });
 
-apiRouter.get('/telemetry', (_req, res) => {
+apiRouter.get('/telemetry', (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    const adminToken = (process.env.ADMIN_TELEMETRY_TOKEN || '').trim();
+    const provided = readHeaderKey(req.headers['x-admin-token']);
+    if (!adminToken || !provided || provided !== adminToken) {
+      res.status(403).json({ error: 'Acceso restringido' });
+      return;
+    }
+  }
   res.json(telemetry.getSummary());
 });
 

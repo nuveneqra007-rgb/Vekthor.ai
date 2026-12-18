@@ -234,8 +234,36 @@ export function isSafePublicUrl(rawUrl: string): boolean {
   }
 }
 
+import { promises as dns } from 'node:dns';
+
 export function isSafeExternalUrl(rawUrl: string): boolean {
   return isSafePublicUrl(rawUrl);
+}
+
+/**
+ * Resuelve DNS y valida que TODAS las IPs retornadas sean públicas (defensa contra DNS rebinding).
+ */
+async function isSafeResolvedPublicUrl(rawUrl: string): Promise<boolean> {
+  if (!isSafePublicUrl(rawUrl)) return false;
+  try {
+    const u = new URL(rawUrl);
+    const rawHost = u.hostname.toLowerCase().replace(/\.$/, '');
+    const host =
+      rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+    if (!host) return false;
+
+    const records = await dns.lookup(host, { all: true, verbatim: true });
+    if (!records || records.length === 0) return false;
+
+    for (const rec of records) {
+      if (isPrivateOrReservedIpv4(rec.address) || isPrivateOrReservedIpv6(rec.address)) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function fetchTavilyOfficial(query: string, signal?: AbortSignal): Promise<SearchEvidenceItem[]> {
@@ -451,7 +479,7 @@ async function fetchArticleExcerpt(url: string, signal?: AbortSignal): Promise<s
     let res: Response | null = null;
 
     for (let hop = 0; hop <= MAX_EXCERPT_REDIRECTS; hop++) {
-      if (!isSafePublicUrl(currentUrl)) return '';
+      if (!(await isSafeResolvedPublicUrl(currentUrl))) return '';
       const candidate = await fetch(currentUrl, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (compatible; VekthorAI/2.0)',
@@ -469,7 +497,7 @@ async function fetchArticleExcerpt(url: string, signal?: AbortSignal): Promise<s
         }
         try {
           const resolvedUrl = new URL(location, currentUrl).toString();
-          if (!isSafePublicUrl(resolvedUrl)) {
+          if (!(await isSafeResolvedPublicUrl(resolvedUrl))) {
             return '';
           }
           currentUrl = resolvedUrl;
