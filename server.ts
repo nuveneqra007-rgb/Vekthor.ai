@@ -334,11 +334,18 @@ apiRouter.get('/health', (_req, res) => {
   });
 });
 
+function safeTokenEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
 apiRouter.get('/telemetry', (req, res) => {
   if (process.env.NODE_ENV === 'production') {
     const adminToken = (process.env.ADMIN_TELEMETRY_TOKEN || '').trim();
     const provided = readHeaderKey(req.headers['x-admin-token']);
-    if (!adminToken || !provided || provided !== adminToken) {
+    if (!adminToken || !provided || !safeTokenEqual(provided, adminToken)) {
       res.status(403).json({ error: 'Acceso restringido' });
       return;
     }
@@ -390,9 +397,26 @@ apiRouter.delete('/sessions/:id', async (req, res) => {
 apiRouter.post('/chat', async (req, res) => {
   const userId = resolveAuthenticatedUser(req, res);
   const ip = getClientIp(req);
-  if (!checkRateLimit(`chat:${ip}:${userId}`, 20, 60_000)) {
+  // Límite por IP independiente de la cookie (previene bypass por rotación de cookie anónima)
+  if (!checkRateLimit(`chat:ip:${ip}`, 20, 60_000) || !checkRateLimit(`chat:${ip}:${userId}`, 20, 60_000)) {
     res.status(429).json({ detail: 'Límite de consultas por minuto alcanzado. Espera unos segundos.' });
     return;
+  }
+
+  // Presupuesto diario compartido en Turso indexado por IP (no reiniciable descartando cookies)
+  if (ip && ip !== 'unknown') {
+    try {
+      const ipKey = `ip_${createHash('sha256').update(ip).digest('hex').slice(0, 16)}`;
+      const store = getKnowledgeStore();
+      const ipBudget = await store.getBudgetStatus(ipKey, false);
+      if (ipBudget.judgeCallsUsed >= 80) {
+        res.status(429).json({ detail: 'Límite diario de consultas alcanzado para esta dirección IP.' });
+        return;
+      }
+      await store.consumeBudget(ipKey, 'judge_calls_used', 1);
+    } catch {
+      // No bloquear el chat si falla la telemetría de cuota IP en modo local
+    }
   }
 
   const body = req.body as {

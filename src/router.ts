@@ -998,15 +998,26 @@ async function distillVerifiedKnowledgeAsync(params: {
   const proposals = effectiveVerdict?.verifiedFacts ?? [];
   if (proposals.length === 0) return 0;
 
+  // Dominios REALMENTE recuperados por el buscador (nunca confiar ciegamente en el JSON del LLM)
+  const fetchedDomainsSet = new Set(
+    items
+      .map((it) => extractDomain(it.uri))
+      .filter((d) => d && d !== 'unknown')
+  );
+  if (fetchedDomainsSet.size === 0) return 0;
+
   let saved = 0;
   for (const prop of proposals) {
-    const domains = prop.evidenceDomains.length > 0
-      ? prop.evidenceDomains
-      : items.map((it) => extractDomain(it.uri));
-    const uniqueDomains = Array.from(new Set(domains.filter((d) => d !== 'unknown')));
+    // Intersección estricta: solo aceptar dominios citados que realmente existan en los resultados recuperados
+    const citedDomains = (prop.evidenceDomains || [])
+      .map((d) => extractDomain(d))
+      .filter((d) => fetchedDomainsSet.has(d));
+    const uniqueDomains = Array.from(
+      new Set(citedDomains.length > 0 ? citedDomains : Array.from(fetchedDomainsSet))
+    );
     const maxAuthority = Math.max(0, ...uniqueDomains.map(getDomainAuthorityWeight));
 
-    // Regla anti-envenenamiento: requiere >=2 fuentes independientes o 1 fuente de alta autoridad
+    // Regla anti-envenenamiento: requiere >=2 fuentes reales independientes o 1 fuente real de alta autoridad
     if (uniqueDomains.length < 2 && maxAuthority < 0.85) {
       continue;
     }
