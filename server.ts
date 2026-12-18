@@ -41,6 +41,7 @@ app.use((_req, res, next) => {
 
 // ── CORS Estricto ─────────────────────────────────────────────────────────────
 const allowedOrigins = new Set<string>([
+  'https://vekthor.devs.surf',
   'https://vekthorai.vercel.app',
   'https://vekthor-ai.vercel.app',
   'https://novaai-bay.vercel.app',
