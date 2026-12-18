@@ -91,7 +91,13 @@ app.use((req, res, next) => {
       'x-groq-key',
       'x-openrouter-key',
     ],
-  })(req, res, next);
+  })(req, res, (err) => {
+    if (err) {
+      res.status(403).json({ error: 'Origen no permitido por política CORS.' });
+      return;
+    }
+    next();
+  });
 });
 
 app.use(express.json({ limit: '24mb' }));
