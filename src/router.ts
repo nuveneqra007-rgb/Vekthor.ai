@@ -1008,13 +1008,17 @@ async function distillVerifiedKnowledgeAsync(params: {
 
   let saved = 0;
   for (const prop of proposals) {
-    // Intersección estricta: solo aceptar dominios citados que realmente existan en los resultados recuperados
-    const citedDomains = (prop.evidenceDomains || [])
-      .map((d) => extractDomain(d))
-      .filter((d) => fetchedDomainsSet.has(d));
+    // Intersección estricta SIN fallback: si el LLM no citó al menos un dominio realmente recuperado, descartar
     const uniqueDomains = Array.from(
-      new Set(citedDomains.length > 0 ? citedDomains : Array.from(fetchedDomainsSet))
+      new Set(
+        (prop.evidenceDomains || [])
+          .map((d) => extractDomain(d))
+          .filter((d) => fetchedDomainsSet.has(d))
+      )
     );
+    if (uniqueDomains.length === 0) {
+      continue;
+    }
     const maxAuthority = Math.max(0, ...uniqueDomains.map(getDomainAuthorityWeight));
 
     // Regla anti-envenenamiento: requiere >=2 fuentes reales independientes o 1 fuente real de alta autoridad
@@ -1666,19 +1670,21 @@ export async function* routeAndStream(params: {
       ...(verificationPayload ? { verification: verificationPayload } : {}),
     };
 
-    // Destilación asíncrona no bloqueante post-respuesta + registro de evaluación
+    // Destilación asíncrona no bloqueante post-respuesta (nunca destilar desde entradas de verified_cache)
     const queryHash = createHash('sha256').update(prompt.trim().toLowerCase()).digest('hex').slice(0, 16);
     enqueueBackgroundDistillation(async () => {
-      const distilledCount = await distillVerifiedKnowledgeAsync({
-        userId,
-        isAuthenticated,
-        prompt,
-        items: activeWebItems,
-        confidence: evalConfidence,
-        judgeVerdict: activeJudgeVerdict,
-        injectionBlockedCount: activeInjectionBlocked,
-        keys,
-      });
+      const distilledCount = evalCacheHit
+        ? 0
+        : await distillVerifiedKnowledgeAsync({
+            userId,
+            isAuthenticated,
+            prompt,
+            items: activeWebItems,
+            confidence: evalConfidence,
+            judgeVerdict: activeJudgeVerdict,
+            injectionBlockedCount: activeInjectionBlocked,
+            keys,
+          });
       try {
         await store.recordTurnEvaluation({
           userId,
