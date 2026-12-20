@@ -14,11 +14,13 @@ import {
   getProviderChainOrder,
   getRetryBackoffDelayMs,
   getVisionCandidateModels,
+  RAG_LOOKUP_TIMEOUT_MS,
   resolveGroqCandidateModels,
   resolveThinkingLevel,
   shouldRunInlineJudge,
   shouldRunSecondSearchPass,
   TTFT_TIMEOUT_MS,
+  withTimeoutFallback,
 } from './router.ts';
 
 test('KnowledgeStore applies _migrations table and enforces FTS5 INSERT/UPDATE/DELETE triggers', async () => {
@@ -361,18 +363,23 @@ test('system prompt enforces natural-language tone & persona adaptability', () =
   assert.match(sysPrompt, /Si el usuario pidió un tono, estilo o personaje específico, mantenlo/i);
 });
 
-test('multimodal image routing prioritizes gemini-3.8-flash with gemini-3.1-flash-lite fallback and ignores OpenRouter/Groq', () => {
-  assert.deepEqual(getProviderChainOrder(true), ['Google AI Studio']);
-  assert.deepEqual(getProviderChainOrder(false), ['OpenRouter', 'Google AI Studio', 'Groq']);
+test('provider routing uses Groq-first for instant chat, Google-first for live search, and dual Gemini+Groq fallback for vision', () => {
+  assert.deepEqual(getProviderChainOrder(false, false), ['Groq', 'Google AI Studio', 'OpenRouter']);
+  assert.deepEqual(getProviderChainOrder(false, true), ['Google AI Studio', 'Groq', 'OpenRouter']);
+  assert.deepEqual(getProviderChainOrder(true), ['Google AI Studio', 'Groq']);
 
-  assert.deepEqual(getVisionCandidateModels(), ['gemini-3.8-flash', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(getVisionCandidateModels(), ['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
   assert.deepEqual(
-    getGeminiCandidateModels('gemini-3.1-flash-lite', getVisionCandidateModels()),
-    ['gemini-3.8-flash', 'gemini-3.1-flash-lite']
+    getGeminiCandidateModels('', undefined),
+    ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
   );
   assert.deepEqual(
-    getGeminiCandidateModels('gemini-3.1-flash-lite', 'gemini-3.8-flash'),
-    ['gemini-3.8-flash']
+    getGeminiCandidateModels('gemini-2.5-flash-lite', getVisionCandidateModels()),
+    ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
+  );
+  assert.deepEqual(
+    getGeminiCandidateModels('gemini-2.5-flash-lite', 'gemini-2.5-flash'),
+    ['gemini-2.5-flash']
   );
 
   assert.equal(getRetryBackoffDelayMs(1), 1000);
@@ -385,9 +392,18 @@ test('multimodal image routing prioritizes gemini-3.8-flash with gemini-3.1-flas
   });
   assert.equal(multimodalClass.intent, 'vision');
   assert.equal(multimodalClass.requiresLiveSearch, false);
+
+  assert.deepEqual(resolveGroqCandidateModels('Describe esta captura', multimodalClass, true), [
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct',
+  ]);
+
+  const visionPrompt = buildSystemInstruction(multimodalClass, '', 'UTC', 'es-DO');
+  assert.match(visionPrompt, /OCR/i);
+  assert.match(visionPrompt, /PROHIBIDO inventar/i);
 });
 
-test('executeGeminiModelChain retries twice with 1s and 2s backoff before falling back to gemini-3.1-flash-lite on 503/429/timeout', async () => {
+test('executeGeminiModelChain retries twice with 1s and 2s backoff before falling back to gemini-2.5-flash-lite on 503/429/timeout', async () => {
   const attempts: Array<{ model: string; attempt: number }> = [];
   const sleepDelays: number[] = [];
   let flashAttempts = 0;
@@ -399,7 +415,7 @@ test('executeGeminiModelChain retries twice with 1s and 2s backoff before fallin
       sleepDelays.push(ms);
     },
     streamModel: async function* (modelName) {
-      if (modelName === 'gemini-3.8-flash') {
+      if (modelName === 'gemini-2.5-flash') {
         flashAttempts += 1;
         attempts.push({ model: modelName, attempt: flashAttempts });
         if (flashAttempts === 1) {
@@ -420,10 +436,10 @@ test('executeGeminiModelChain retries twice with 1s and 2s backoff before fallin
   assert.equal(chunks.join(''), 'Análisis completado con respaldo multimodal.');
   assert.deepEqual(sleepDelays, [1000, 2000]);
   assert.deepEqual(attempts, [
-    { model: 'gemini-3.8-flash', attempt: 1 },
-    { model: 'gemini-3.8-flash', attempt: 2 },
-    { model: 'gemini-3.8-flash', attempt: 3 },
-    { model: 'gemini-3.1-flash-lite', attempt: 1 },
+    { model: 'gemini-2.5-flash', attempt: 1 },
+    { model: 'gemini-2.5-flash', attempt: 2 },
+    { model: 'gemini-2.5-flash', attempt: 3 },
+    { model: 'gemini-2.5-flash-lite', attempt: 1 },
   ]);
 });
 
@@ -447,7 +463,7 @@ test('executeGeminiModelChain retries twice with 1s/2s backoff before throwing w
     },
     (err: unknown) => {
       assert.ok(err instanceof Error);
-      assert.match(err.message, /gemini-3\.1-flash-lite: 503 This model is currently experiencing high demand/i);
+      assert.match(err.message, /gemini-2\.5-flash-lite: 503 This model is currently experiencing high demand/i);
       assert.equal(err.message.includes('{'), false);
       return true;
     }
@@ -455,17 +471,18 @@ test('executeGeminiModelChain retries twice with 1s/2s backoff before throwing w
   assert.deepEqual(sleepDelays, [1000, 2000, 1000, 2000]);
 });
 
-test('routeAndStream emits friendly high-demand vision error and never falls back to OpenRouter/Groq', async () => {
+test('routeAndStream attempts Google AI Studio then Groq Vision fallback and never routes images to OpenRouter', async () => {
   const { routeAndStream } = await import('./router.ts');
   const prevGemini = process.env.GEMINI_API_KEY;
+  const prevGroq = process.env.GROQ_API_KEY;
   delete process.env.GEMINI_API_KEY;
+  delete process.env.GROQ_API_KEY;
   try {
     const events = [];
     for await (const ev of routeAndStream({
       prompt: 'Analiza esta imagen',
       images: ['data:image/png;base64,iVBORw0KGgo='],
       keys: {
-        groqKey: 'gsk_test_ignored',
         openrouterKey: 'sk-or-test_ignored',
       },
     })) {
@@ -474,14 +491,20 @@ test('routeAndStream emits friendly high-demand vision error and never falls bac
     const providersAttempted = events
       .filter((e) => e.type === 'connecting')
       .map((e) => e.provider);
-    assert.deepEqual(providersAttempted, ['Google AI Studio']);
-    assert.equal(events.some((e) => e.type === 'failover'), false);
+    assert.deepEqual(providersAttempted, ['Google AI Studio', 'Groq']);
+    const failover = events.find((e) => e.type === 'failover');
+    assert.ok(failover);
+    assert.equal(failover.from_provider, 'Google AI Studio');
+    assert.equal(failover.to_provider, 'Groq');
     const errEv = events.find((e) => e.type === 'error');
     assert.ok(errEv);
-    assert.match(errEv.message || '', /GEMINI_API_KEY no configurada/i);
+    assert.match(errEv.message || '', /GEMINI_API_KEY o GROQ_API_KEY no configuradas/i);
   } finally {
     if (prevGemini !== undefined) {
       process.env.GEMINI_API_KEY = prevGemini;
+    }
+    if (prevGroq !== undefined) {
+      process.env.GROQ_API_KEY = prevGroq;
     }
   }
 });
@@ -543,7 +566,8 @@ test('Groq fast-chat routing prioritizes Llama sub-second models and enforces re
 });
 
 test('executeGeminiModelChain fails over immediately on TTFT timeout without retrying stalled model, and keeps streaming after first chunk', async () => {
-  assert.equal(TTFT_TIMEOUT_MS, 6500);
+  assert.equal(TTFT_TIMEOUT_MS, 3000);
+  assert.equal(RAG_LOOKUP_TIMEOUT_MS, 350);
   assert.equal(GEMINI_TOTAL_STREAM_TIMEOUT_MS, 22000);
 
   // Case 1: Model 1 stalls past TTFT -> aborts immediately (1 attempt only) and falls back to model 2
@@ -552,7 +576,7 @@ test('executeGeminiModelChain fails over immediately on TTFT timeout without ret
   const chunks: string[] = [];
 
   for await (const chunk of executeGeminiModelChain({
-    candidateModels: ['gemini-3.8-flash', 'gemini-3.1-flash-lite'],
+    candidateModels: ['gemini-2.5-flash', 'gemini-2.5-flash-lite'],
     ttftTimeoutMs: 40,
     totalTimeoutMs: 500,
     sleep: async (ms) => {
@@ -560,7 +584,7 @@ test('executeGeminiModelChain fails over immediately on TTFT timeout without ret
     },
     streamModel: async function* (modelName, attemptSignal) {
       attempted.push(modelName);
-      if (modelName === 'gemini-3.8-flash') {
+      if (modelName === 'gemini-2.5-flash') {
         await new Promise<void>((resolve) => {
           attemptSignal.addEventListener('abort', () => resolve(), { once: true });
         });
@@ -573,13 +597,13 @@ test('executeGeminiModelChain fails over immediately on TTFT timeout without ret
   }
 
   assert.equal(chunks.join(''), 'Respuesta rápida del fallback');
-  assert.deepEqual(attempted, ['gemini-3.8-flash', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(attempted, ['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
   assert.deepEqual(sleepDelays, []);
 
   // Case 2: Model emits first chunk before TTFT, then takes longer than TTFT for chunk 2 -> succeeds within totalTimeoutMs
   const slowChunks: string[] = [];
   for await (const chunk of executeGeminiModelChain({
-    candidateModels: ['gemini-3.8-flash'],
+    candidateModels: ['gemini-2.5-flash'],
     ttftTimeoutMs: 50,
     totalTimeoutMs: 500,
     streamModel: async function* () {
@@ -591,6 +615,28 @@ test('executeGeminiModelChain fails over immediately on TTFT timeout without ret
     slowChunks.push(chunk);
   }
   assert.equal(slowChunks.join(''), 'Hola mundo');
+});
+
+test('withTimeoutFallback enforces 350ms RAG lookup bound without blocking SSE start', async () => {
+  const fastResult = await withTimeoutFallback(Promise.resolve(['ok']), 50, [] as string[]);
+  assert.deepEqual(fastResult, ['ok']);
+
+  const startedAt = Date.now();
+  const slowFallback = await withTimeoutFallback(
+    new Promise<string[]>((resolve) => setTimeout(() => resolve(['too-late']), 400)),
+    35,
+    [] as string[]
+  );
+  const elapsed = Date.now() - startedAt;
+  assert.deepEqual(slowFallback, []);
+  assert.ok(elapsed < 200, `Expected timeout fallback quickly, took ${elapsed}ms`);
+
+  const rejectedFallback = await withTimeoutFallback(
+    Promise.reject(new Error('Turso unreachable')),
+    50,
+    'fallback'
+  );
+  assert.equal(rejectedFallback, 'fallback');
 });
 
 test('search timeouts, pass2 gating, and async judge policy prevent blocking latency', () => {

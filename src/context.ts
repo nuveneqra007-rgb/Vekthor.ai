@@ -237,8 +237,11 @@ MÉTRICA FIJA DE RESPUESTA (CÓDIGO DIRECTO):
   if (classification.intent === 'vision') {
     return `${identityAndKnowledgeContext}
 
-MÉTRICA FIJA DE RESPUESTA (ANÁLISIS VISUAL):
-- Responde de forma directa en un máximo de 3 a 5 líneas claras sobre lo solicitado en la imagen adjunta, manteniendo el tono solicitado si el usuario pidió uno.`;
+MÉTRICA FIJA DE RESPUESTA (ANÁLISIS VISUAL Y OCR DE ALTA PRECISIÓN):
+- Analiza detenidamente la imagen adjunta y lee con máxima fidelidad texto/OCR literal, código en capturas de pantalla, errores de consola, diagramas, tablas, recibos/facturas y objetos visibles.
+- PROHIBIDO inventar, asumir o alucinar texto, cifras, nombres o detalles que no sean claramente visibles en la imagen; si una parte es ilegible o está cortada, indícalo con honestidad.
+- Si la imagen muestra código o un error técnico, transcríbelo o explícalo con precisión (usando bloques Markdown cuando aporte claridad).
+- Responde de forma directa, clara y estructurada en 3 a 6 líneas (o completa si el usuario pide transcripción literal), manteniendo el tono solicitado si el usuario pidió uno.`;
   }
 
   if (classification.isListOrComparison) {

@@ -183,6 +183,18 @@
         <div class="input-container">
           <div class="image-previews" id="image-previews" hidden></div>
 
+          <div class="voice-status-bar" id="voice-status-bar" role="status" aria-live="polite" hidden>
+            <div class="voice-status-left">
+              <span class="voice-pulse-dot" id="voice-pulse-dot" aria-hidden="true"></span>
+              <span class="voice-status-label" id="voice-status-label">Grabando…</span>
+              <span class="voice-timer" id="voice-timer">00:00</span>
+            </div>
+            <div class="voice-status-actions" id="voice-status-actions">
+              <button class="voice-action-btn cancel" id="voice-cancel-btn" type="button" aria-label="Cancelar grabación">Cancelar</button>
+              <button class="voice-action-btn stop" id="voice-stop-btn" type="button" aria-label="Detener y transcribir">Listo</button>
+            </div>
+          </div>
+
           <div class="input-row">
             <input type="file" id="file-input" accept="image/*" multiple hidden>
             <button class="icon-btn" id="attach-btn" type="button" title="Adjuntar imagen (máx. 5 MB, hasta 3)" aria-label="Adjuntar imagen">
@@ -191,13 +203,13 @@
               </svg>
             </button>
 
-            <label class="sr-only" for="mode-selector">Modo de respuesta</label>
-            <select class="mode-selector" id="mode-selector" title="Modo de respuesta">
-              <option value="auto">Automático</option>
-              <option value="reasoning">Razonamiento</option>
-              <option value="speed">Rápido</option>
-              <option value="code">Código</option>
-            </select>
+            <button class="icon-btn voice-btn" id="voice-btn" type="button" title="Grabar nota de voz" aria-label="Grabar nota de voz" aria-pressed="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="22"/>
+              </svg>
+            </button>
 
             <label class="sr-only" for="chat-textarea">Instrucción</label>
             <textarea

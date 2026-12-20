@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import cors from 'cors';
+import Groq, { toFile } from 'groq-sdk';
 import {
   initDb,
   saveMessage,
@@ -13,11 +14,17 @@ import {
   clearAllUserSessions,
   isValidId,
 } from './src/memory.ts';
-import { routeAndStream, type ByokKeys } from './src/router.ts';
+import {
+  RAG_LOOKUP_TIMEOUT_MS,
+  routeAndStream,
+  withTimeoutFallback,
+  type ByokKeys,
+} from './src/router.ts';
 import { isValidTimeZone } from './src/context.ts';
 import { getDbMode } from './src/db.ts';
 import { getKnowledgeStore, initKnowledgeDb } from './src/knowledge.ts';
 import { telemetry } from './src/telemetry.ts';
+import { validateTranscribePayload } from './src/transcribe.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,7 +42,10 @@ app.set('trust proxy', 1);
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader(
+    'Permissions-Policy',
+    'camera=(), microphone=(self), geolocation=(), payment=(), usb=()'
+  );
   next();
 });
 
@@ -506,8 +516,12 @@ apiRouter.post('/chat', async (req, res) => {
   let streamCompleted = false;
 
   try {
-    // Iniciar lectura de historial sin await bloqueante para paralelizarla con Turso knowledge/budget/cache
-    const historyPromise = getHistory(rawSessionId, userId, 6);
+    // Iniciar lectura de historial acotada a 350ms para paralelizarla con RAG sin bloquear el inicio del stream SSE
+    const historyPromise = withTimeoutFallback(
+      getHistory(rawSessionId, userId, 6),
+      RAG_LOOKUP_TIMEOUT_MS,
+      []
+    );
     for await (const event of routeAndStream({
       prompt: userMsg,
       mode,
@@ -561,6 +575,61 @@ apiRouter.post('/chat', async (req, res) => {
         saveErr instanceof Error ? saveErr.message : saveErr
       );
     }
+  }
+});
+
+// ── Transcripción de Notas de Voz en Memoria (/api/transcribe) ───────────────
+
+apiRouter.post('/transcribe', async (req, res) => {
+  const userId = resolveAuthenticatedUser(req, res);
+  const ip = getClientIp(req);
+  if (!checkRateLimit(`chat:${ip}:${userId}`, 20, 60_000)) {
+    res
+      .status(429)
+      .json({ detail: 'Límite de solicitudes por minuto alcanzado. Espera unos segundos.' });
+    return;
+  }
+
+  const validation = validateTranscribePayload(req.body);
+  if (!validation.ok) {
+    res.status(validation.status).json({ detail: validation.detail });
+    return;
+  }
+
+  const keys = (res.locals.byokKeys || {}) as ByokKeys;
+  const groqApiKey = (keys.groqKey || process.env.GROQ_API_KEY || '').trim();
+  if (!groqApiKey) {
+    res.status(503).json({
+      code: 'MISSING_GROQ_KEY',
+      detail: 'GROQ_API_KEY no configurada para transcripción de voz en el servidor.',
+    });
+    return;
+  }
+
+  const startedAt = Date.now();
+  try {
+    const groq = new Groq({ apiKey: groqApiKey });
+    // Procesar audio estrictamente en memoria (sin escritura a disco)
+    const audioFile = await toFile(validation.buffer, `voice.${validation.extension}`, {
+      type: validation.mimeType,
+    });
+    const transcription = await groq.audio.transcriptions.create({
+      file: audioFile,
+      model: 'whisper-large-v3-turbo',
+      language: validation.language,
+    });
+
+    const text = typeof transcription?.text === 'string' ? transcription.text.trim() : '';
+    const latencyMs = Math.round((Date.now() - startedAt) * 10) / 10;
+    res.json({ text, latencyMs });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isAuthOrQuota = /\b(401|403|429)\b/.test(msg);
+    console.error('[Transcribe API] Error:', msg.replace(/gsk_[0-9A-Za-z_-]{12,}/g, '[REDACTED]'));
+    res.status(isAuthOrQuota ? 503 : 502).json({
+      code: isAuthOrQuota ? 'GROQ_TRANSCRIBE_UNAVAILABLE' : 'TRANSCRIBE_FAILED',
+      detail: 'No se pudo transcribir el audio en este momento. Intenta de nuevo.',
+    });
   }
 });
 

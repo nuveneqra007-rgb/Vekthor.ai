@@ -22,11 +22,17 @@ const messagesWrapper = $('messages-wrapper');
 const welcomeHero = $('welcome-hero');
 const chatTextarea = $('chat-textarea');
 const sendBtn = $('send-btn');
-const modeSelector = $('mode-selector');
 const attachBtn = $('attach-btn');
 const fileInput = $('file-input');
 const imagePreviews = $('image-previews');
 const dockNotice = $('dock-notice');
+const voiceBtn = $('voice-btn');
+const voiceStatusBar = $('voice-status-bar');
+const voiceStatusLabel = $('voice-status-label');
+const voiceTimerEl = $('voice-timer');
+const voiceStatusActions = $('voice-status-actions');
+const voiceCancelBtn = $('voice-cancel-btn');
+const voiceStopBtn = $('voice-stop-btn');
 
 // Topbar & Telemetry Drawer DOM
 const statusGemini = $('status-gemini');
@@ -276,6 +282,10 @@ document.addEventListener('keydown', (e) => {
     else if (sidebar && sidebar.classList.contains('is-collapsed')) setSidebarCollapsed(false);
     sessionSearchInput.focus();
   } else if (e.key === 'Escape') {
+    if (isVoiceRecordingActive()) {
+      cancelVoiceCapture();
+      return;
+    }
     if (typeof settingsModalBackdrop !== 'undefined' && settingsModalBackdrop && !settingsModalBackdrop.hidden) {
       closeSettingsModal();
       return;
@@ -311,7 +321,80 @@ chatTextarea.addEventListener('keydown', (e) => {
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB por imagen
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB por imagen original
+const MAX_IMAGE_DIMENSION = 1280;
+const IMAGE_COMPRESS_QUALITY = 0.84;
+const MAX_TOTAL_IMAGES_PAYLOAD_CHARS = 3_600_000; // Margen seguro bajo el límite 4.5 MB de Vercel
+
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = (err) => reject(err);
+    img.src = src;
+  });
+}
+
+async function compressImageToDataUrl(file) {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImageElement(objectUrl);
+    const origW = img.naturalWidth || img.width || 0;
+    const origH = img.naturalHeight || img.height || 0;
+    if (!origW || !origH) {
+      return await toBase64(file);
+    }
+
+    const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(origW, origH));
+    const targetW = Math.max(1, Math.round(origW * scale));
+    const targetH = Math.max(1, Math.round(origH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return await toBase64(file);
+    }
+
+    // Preferir WebP (preserva transparencia y texto nítido con menor peso) o JPEG 0.84 como fallback universal
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    let dataUrl = '';
+    try {
+      const webpUrl = canvas.toDataURL('image/webp', IMAGE_COMPRESS_QUALITY);
+      if (webpUrl && webpUrl.startsWith('data:image/webp;base64,')) {
+        dataUrl = webpUrl;
+      }
+    } catch {
+      // Continuar con JPEG
+    }
+
+    if (!dataUrl) {
+      // Fondo blanco limpio antes de exportar JPEG para evitar fondos negros en PNG transparentes
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-over';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.restore();
+      dataUrl = canvas.toDataURL('image/jpeg', IMAGE_COMPRESS_QUALITY);
+    }
+
+    // Si aún supera 1.2 MB en Base64 (ej. captura ultra-densa), aplicar una segunda pasada suave
+    if (dataUrl.length > 1_200_000) {
+      const compactJpeg = canvas.toDataURL('image/jpeg', 0.74);
+      if (compactJpeg && compactJpeg.length < dataUrl.length) {
+        dataUrl = compactJpeg;
+      }
+    }
+
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 async function processImageFiles(files) {
   if (attachedImages.length + files.length > 3) {
@@ -328,12 +411,25 @@ async function processImageFiles(files) {
       continue;
     }
     try {
-      const b64 = await toBase64(file);
-      if (typeof b64 === 'string' && SAFE_IMAGE_DATA_URL.test(b64)) {
-        attachedImages.push(b64);
-      } else {
-        showDockNotice('No se pudo validar el contenido de la imagen.');
+      let b64;
+      try {
+        b64 = await compressImageToDataUrl(file);
+      } catch {
+        b64 = await toBase64(file);
       }
+
+      if (typeof b64 !== 'string' || !SAFE_IMAGE_DATA_URL.test(b64)) {
+        showDockNotice('No se pudo validar el contenido de la imagen.');
+        continue;
+      }
+
+      const currentPayloadChars = attachedImages.reduce((sum, item) => sum + item.length, 0);
+      if (currentPayloadChars + b64.length > MAX_TOTAL_IMAGES_PAYLOAD_CHARS) {
+        showDockNotice('Las imágenes adjuntas superan el tamaño total permitido. Envía menos imágenes o más livianas.');
+        continue;
+      }
+
+      attachedImages.push(b64);
     } catch {
       showDockNotice('Error al leer la imagen adjunta.');
     }
@@ -357,11 +453,6 @@ chatTextarea.addEventListener('paste', async (e) => {
 
 sendBtn.addEventListener('click', () => {
   if (!sendBtn.disabled) handleSend();
-});
-
-// ── Mode Selector Listener ──────────────────────────────────────────────────
-modeSelector.addEventListener('change', () => {
-  chatTextarea.focus();
 });
 
 // ── Image Attachments (Vision) ───────────────────────────────────────────────
@@ -415,6 +506,440 @@ function renderImagePreviews() {
     imagePreviews.appendChild(thumb);
   });
   updateSendButtonState();
+}
+
+// ── Notas de Voz Nativas (MediaRecorder -> /api/transcribe + Fallback Web Speech) ─
+const MAX_VOICE_BYTES = 4 * 1024 * 1024;
+const MAX_VOICE_DURATION_SEC = 120;
+
+let mediaRecorder = null;
+let voiceStream = null;
+let voiceChunks = [];
+let voiceMimeType = 'audio/webm';
+let voiceCancelled = false;
+let voiceTimerInterval = null;
+let voiceElapsedSec = 0;
+let isVoiceTranscribing = false;
+let activeSpeechRecognition = null;
+let serverMissingGroqForVoice = false;
+
+function formatVoiceTimer(seconds) {
+  const mins = String(Math.floor(seconds / 60)).padStart(2, '0');
+  const secs = String(seconds % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
+
+function isVoiceRecordingActive() {
+  return Boolean(
+    (mediaRecorder && mediaRecorder.state === 'recording') || activeSpeechRecognition
+  );
+}
+
+function getSpeechRecognitionCtor() {
+  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
+
+function pickSupportedAudioMimeType() {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return 'audio/webm';
+  }
+  const preferred = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+    'audio/mp4',
+  ];
+  for (const mime of preferred) {
+    if (MediaRecorder.isTypeSupported(mime)) return mime;
+  }
+  return 'audio/webm';
+}
+
+function stopVoiceTimer() {
+  if (voiceTimerInterval) {
+    clearInterval(voiceTimerInterval);
+    voiceTimerInterval = null;
+  }
+}
+
+function releaseVoiceStream() {
+  if (voiceStream) {
+    voiceStream.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch {}
+    });
+    voiceStream = null;
+  }
+}
+
+function setVoiceUiState(state, labelText = '') {
+  if (!voiceBtn || !voiceStatusBar) return;
+
+  if (state === 'idle') {
+    voiceBtn.classList.remove('is-recording', 'is-transcribing');
+    voiceBtn.setAttribute('aria-pressed', 'false');
+    voiceBtn.setAttribute('aria-label', 'Grabar nota de voz');
+    voiceBtn.title = 'Grabar nota de voz';
+    voiceBtn.disabled = false;
+    voiceStatusBar.hidden = true;
+    voiceStatusBar.classList.remove('is-transcribing');
+    if (voiceStatusActions) voiceStatusActions.hidden = false;
+    if (voiceTimerEl) voiceTimerEl.textContent = '00:00';
+    return;
+  }
+
+  if (state === 'recording') {
+    voiceBtn.classList.add('is-recording');
+    voiceBtn.classList.remove('is-transcribing');
+    voiceBtn.setAttribute('aria-pressed', 'true');
+    voiceBtn.setAttribute('aria-label', 'Detener grabación y transcribir');
+    voiceBtn.title = 'Detener grabación';
+    voiceBtn.disabled = false;
+    voiceStatusBar.hidden = false;
+    voiceStatusBar.classList.remove('is-transcribing');
+    if (voiceStatusLabel) voiceStatusLabel.textContent = labelText || 'Grabando…';
+    if (voiceTimerEl) voiceTimerEl.hidden = false;
+    if (voiceStatusActions) voiceStatusActions.hidden = false;
+    return;
+  }
+
+  if (state === 'transcribing') {
+    voiceBtn.classList.remove('is-recording');
+    voiceBtn.classList.add('is-transcribing');
+    voiceBtn.setAttribute('aria-pressed', 'false');
+    voiceBtn.setAttribute('aria-label', 'Transcribiendo nota de voz');
+    voiceBtn.title = 'Transcribiendo…';
+    voiceBtn.disabled = true;
+    voiceStatusBar.hidden = false;
+    voiceStatusBar.classList.add('is-transcribing');
+    if (voiceStatusLabel) voiceStatusLabel.textContent = labelText || 'Transcribiendo…';
+    if (voiceTimerEl) voiceTimerEl.hidden = true;
+    if (voiceStatusActions) voiceStatusActions.hidden = true;
+  }
+}
+
+function submitTranscribedText(rawText) {
+  const cleaned = String(rawText || '').trim();
+  if (!cleaned) {
+    showDockNotice('No se detectó voz en la grabación.');
+    return;
+  }
+  const existing = chatTextarea.value.trim();
+  chatTextarea.value = existing ? `${existing} ${cleaned}` : cleaned;
+  chatTextarea.style.height = 'auto';
+  chatTextarea.style.height = Math.min(chatTextarea.scrollHeight, 160) + 'px';
+  updateSendButtonState();
+  if (!isStreaming && !sendBtn.disabled) {
+    handleSend();
+  }
+}
+
+function startBrowserSpeechRecognition(noticeMessage = '') {
+  const SpeechCtor = getSpeechRecognitionCtor();
+  if (!SpeechCtor) {
+    showDockNotice(
+      noticeMessage ||
+        'Tu navegador no soporta dictado de voz. Configura GROQ_API_KEY o usa Chrome/Edge.'
+    );
+    setVoiceUiState('idle');
+    return;
+  }
+
+  if (noticeMessage) {
+    showDockNotice(noticeMessage);
+  }
+
+  let finalTranscript = '';
+  let cancelled = false;
+
+  const recognition = new SpeechCtor();
+  recognition.lang = 'es-DO';
+  recognition.interimResults = true;
+  recognition.continuous = true;
+  activeSpeechRecognition = recognition;
+
+  voiceElapsedSec = 0;
+  setVoiceUiState('recording', 'Escuchando…');
+  if (voiceTimerEl) voiceTimerEl.textContent = '00:00';
+  stopVoiceTimer();
+  voiceTimerInterval = setInterval(() => {
+    voiceElapsedSec += 1;
+    if (voiceTimerEl) voiceTimerEl.textContent = formatVoiceTimer(voiceElapsedSec);
+    if (voiceElapsedSec >= MAX_VOICE_DURATION_SEC) {
+      stopVoiceCapture();
+    }
+  }, 1000);
+
+  recognition.onresult = (event) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const piece = event.results[i][0]?.transcript || '';
+      if (event.results[i].isFinal) {
+        finalTranscript += `${piece} `;
+      } else {
+        interim += piece;
+      }
+    }
+    const preview = (finalTranscript + interim).trim();
+    if (preview && voiceStatusLabel) {
+      voiceStatusLabel.textContent = preview.length > 46 ? `“${preview.slice(0, 46)}…”` : `“${preview}”`;
+    }
+  };
+
+  recognition.onerror = (event) => {
+    if (event.error === 'aborted') return;
+    cancelled = true;
+    const msg =
+      event.error === 'not-allowed' || event.error === 'service-not-allowed'
+        ? 'Permiso de micrófono denegado. Habilítalo en tu navegador.'
+        : 'No se pudo completar el reconocimiento de voz.';
+    showDockNotice(msg);
+  };
+
+  recognition.onend = () => {
+    stopVoiceTimer();
+    activeSpeechRecognition = null;
+    setVoiceUiState('idle');
+    if (!cancelled && !voiceCancelled) {
+      submitTranscribedText(finalTranscript);
+    }
+    voiceCancelled = false;
+  };
+
+  try {
+    recognition.start();
+  } catch {
+    stopVoiceTimer();
+    activeSpeechRecognition = null;
+    setVoiceUiState('idle');
+    showDockNotice('No se pudo iniciar el micrófono.');
+  }
+}
+
+async function transcribeRecordedBlob(blob, mimeType) {
+  if (!blob || blob.size === 0) {
+    setVoiceUiState('idle');
+    showDockNotice('La grabación de audio está vacía.');
+    return;
+  }
+  if (blob.size > MAX_VOICE_BYTES) {
+    setVoiceUiState('idle');
+    showDockNotice('La nota de voz supera el límite de 4 MB.');
+    return;
+  }
+
+  isVoiceTranscribing = true;
+  setVoiceUiState('transcribing', 'Transcribiendo…');
+
+  try {
+    const dataUrl = await toBase64(blob);
+    const commaIdx = typeof dataUrl === 'string' ? dataUrl.indexOf(',') : -1;
+    const audioBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+    const baseMime = (mimeType || blob.type || 'audio/webm').split(';')[0].trim().toLowerCase();
+
+    const response = await apiFetch('/api/transcribe', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        audioBase64,
+        mimeType: baseMime || 'audio/webm',
+        language: 'es',
+      }),
+    });
+
+    const payload = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      if (payload?.code === 'MISSING_GROQ_KEY' || response.status === 503) {
+        serverMissingGroqForVoice = true;
+        isVoiceTranscribing = false;
+        setVoiceUiState('idle');
+        if (getSpeechRecognitionCtor()) {
+          startBrowserSpeechRecognition(
+            'Transcripción en servidor sin clave Groq: activando dictado directo del navegador.'
+          );
+        } else {
+          showDockNotice(
+            payload?.detail || 'Configura una clave de Groq (BYOK) para transcribir notas de voz.'
+          );
+        }
+        return;
+      }
+      throw new Error(payload?.detail || `HTTP ${response.status}`);
+    }
+
+    isVoiceTranscribing = false;
+    setVoiceUiState('idle');
+    submitTranscribedText(payload?.text || '');
+  } catch (err) {
+    isVoiceTranscribing = false;
+    setVoiceUiState('idle');
+    showDockNotice(
+      err instanceof Error && err.message
+        ? err.message
+        : 'Error al transcribir la nota de voz.'
+    );
+  }
+}
+
+async function startVoiceCapture() {
+  if (isStreaming || isVoiceTranscribing || isVoiceRecordingActive()) return;
+  voiceCancelled = false;
+
+  const byok = loadByokKeys();
+  const canUseMediaRecorder =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== 'undefined';
+
+  if (!canUseMediaRecorder || (serverMissingGroqForVoice && !byok.groqKey)) {
+    startBrowserSpeechRecognition();
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    voiceStream = stream;
+    voiceChunks = [];
+    voiceMimeType = pickSupportedAudioMimeType();
+
+    const options =
+      typeof MediaRecorder.isTypeSupported === 'function' &&
+      MediaRecorder.isTypeSupported(voiceMimeType)
+        ? { mimeType: voiceMimeType }
+        : undefined;
+
+    const recorder = options ? new MediaRecorder(stream, options) : new MediaRecorder(stream);
+    mediaRecorder = recorder;
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        voiceChunks.push(ev.data);
+      }
+    };
+
+    recorder.onstop = async () => {
+      stopVoiceTimer();
+      releaseVoiceStream();
+      const wasCancelled = voiceCancelled;
+      const chunksCopy = voiceChunks.slice();
+      const recordedMime = recorder.mimeType || voiceMimeType || 'audio/webm';
+      mediaRecorder = null;
+      voiceChunks = [];
+      voiceCancelled = false;
+
+      if (wasCancelled) {
+        setVoiceUiState('idle');
+        return;
+      }
+
+      const audioBlob = new Blob(chunksCopy, { type: recordedMime });
+      await transcribeRecordedBlob(audioBlob, recordedMime);
+    };
+
+    recorder.onerror = () => {
+      stopVoiceTimer();
+      releaseVoiceStream();
+      mediaRecorder = null;
+      voiceChunks = [];
+      setVoiceUiState('idle');
+      showDockNotice('Error durante la grabación de audio.');
+    };
+
+    voiceElapsedSec = 0;
+    setVoiceUiState('recording', 'Grabando…');
+    if (voiceTimerEl) voiceTimerEl.textContent = '00:00';
+
+    recorder.start(250);
+    stopVoiceTimer();
+    voiceTimerInterval = setInterval(() => {
+      voiceElapsedSec += 1;
+      if (voiceTimerEl) voiceTimerEl.textContent = formatVoiceTimer(voiceElapsedSec);
+      if (voiceElapsedSec >= MAX_VOICE_DURATION_SEC) {
+        stopVoiceCapture();
+      }
+    }, 1000);
+  } catch (err) {
+    releaseVoiceStream();
+    setVoiceUiState('idle');
+    const name = err && typeof err === 'object' ? err.name : '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      showDockNotice('Permiso de micrófono denegado. Habilítalo en la configuración del navegador.');
+    } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      showDockNotice('No se detectó ningún micrófono disponible.');
+    } else if (getSpeechRecognitionCtor()) {
+      startBrowserSpeechRecognition();
+    } else {
+      showDockNotice('No se pudo acceder al micrófono.');
+    }
+  }
+}
+
+function stopVoiceCapture() {
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    voiceCancelled = false;
+    try {
+      mediaRecorder.stop();
+    } catch {
+      releaseVoiceStream();
+      setVoiceUiState('idle');
+    }
+    return;
+  }
+  if (activeSpeechRecognition) {
+    voiceCancelled = false;
+    try {
+      activeSpeechRecognition.stop();
+    } catch {
+      activeSpeechRecognition = null;
+      setVoiceUiState('idle');
+    }
+  }
+}
+
+function cancelVoiceCapture() {
+  voiceCancelled = true;
+  stopVoiceTimer();
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    try {
+      mediaRecorder.stop();
+    } catch {
+      releaseVoiceStream();
+      mediaRecorder = null;
+      setVoiceUiState('idle');
+    }
+    return;
+  }
+  if (activeSpeechRecognition) {
+    try {
+      activeSpeechRecognition.abort();
+    } catch {}
+    activeSpeechRecognition = null;
+  }
+  releaseVoiceStream();
+  setVoiceUiState('idle');
+}
+
+if (voiceBtn) {
+  voiceBtn.addEventListener('click', () => {
+    if (isVoiceRecordingActive()) {
+      stopVoiceCapture();
+    } else {
+      startVoiceCapture();
+    }
+  });
+}
+
+if (voiceStopBtn) {
+  voiceStopBtn.addEventListener('click', () => stopVoiceCapture());
+}
+
+if (voiceCancelBtn) {
+  voiceCancelBtn.addEventListener('click', () => cancelVoiceCapture());
 }
 
 // ── Markdown, Sanitization & Copyable Code Blocks ────────────────────────────
@@ -704,7 +1229,7 @@ const FRIENDLY_VISION_ERROR_MESSAGE =
 function formatChatErrorMessage(rawMessage, { isVision = false, statusCode = 0 } = {}) {
   const msg = String(rawMessage || '').trim();
   if (isVision) {
-    if (/GEMINI_API_KEY no configurada/i.test(msg)) {
+    if (/(GEMINI_API_KEY|GROQ_API_KEY).*no configurada/i.test(msg)) {
       return 'El análisis de imágenes no está disponible temporalmente. Intenta nuevamente más tarde.';
     }
     if ((statusCode === 400 || statusCode === 413) && msg && !msg.startsWith('{') && !msg.startsWith('[')) {
@@ -783,7 +1308,7 @@ async function handleSend() {
       },
       body: JSON.stringify({
         message: promptText,
-        mode: modeSelector.value,
+        mode: 'auto',
         session_id: activeSessionId,
         images: sentImages.length > 0 ? sentImages : null,
         timezone: detectedTimezone,
@@ -1881,6 +2406,7 @@ if (settingsForm) {
       groqKey: byokGroqInput ? byokGroqInput.value : '',
       openrouterKey: byokOpenRouterInput ? byokOpenRouterInput.value : '',
     });
+    serverMissingGroqForVoice = false;
     syncByokStatusUI();
     closeSettingsModal();
     await fetchHealth();

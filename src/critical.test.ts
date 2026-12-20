@@ -22,6 +22,11 @@ import {
   SEARCH_EARLY_EXIT_CONFIG,
   shouldFetchArticleExcerpts,
 } from './search.ts';
+import {
+  MAX_AUDIO_BYTES,
+  normalizeAudioMimeType,
+  validateTranscribePayload,
+} from './transcribe.ts';
 
 test('normalizeCacheKey normalizes accents, typos, stopwords, and token ordering', () => {
   const a = normalizeCacheKey('¿Oye Vekthor, cuándo juegan las Agulas Cibaenas hoy 29 de noviembre?', 'sports_event', 'America/Santo_Domingo');
@@ -303,3 +308,53 @@ test('collectSearchProvidersWithEarlyExit returns quickly after grace window and
   assert.equal(shouldFetchArticleExcerpts([makeItem(1), makeItem(2), makeItem(3)]), false);
   assert.equal(shouldFetchArticleExcerpts([makeItem(1), makeItem(2), makeItem(3, '')]), true);
 });
+
+test('validateTranscribePayload strictly enforces allowed audio MIME types, 4 MB cap, and valid Base64', () => {
+  assert.equal(normalizeAudioMimeType('audio/webm'), 'audio/webm');
+  assert.equal(normalizeAudioMimeType('audio/webm;codecs=opus'), 'audio/webm');
+  assert.equal(normalizeAudioMimeType('audio/mp4'), 'audio/mp4');
+  assert.equal(normalizeAudioMimeType('audio/mpeg'), 'audio/mpeg');
+  assert.equal(normalizeAudioMimeType('audio/ogg'), 'audio/ogg');
+  assert.equal(normalizeAudioMimeType('audio/wav'), 'audio/wav');
+
+  assert.equal(normalizeAudioMimeType('audio/flac'), null);
+  assert.equal(normalizeAudioMimeType('text/plain'), null);
+  assert.equal(normalizeAudioMimeType('audio/webm;evil=<script>'), null);
+
+  const sampleAudio = Buffer.from('OggS-test-audio-bytes').toString('base64');
+  const valid = validateTranscribePayload({
+    audioBase64: `data:audio/webm;base64,${sampleAudio}`,
+    mimeType: 'audio/webm;codecs=opus',
+    language: 'es-DO',
+  });
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.mimeType, 'audio/webm');
+    assert.equal(valid.extension, 'webm');
+    assert.equal(valid.language, 'es');
+    assert.equal(valid.buffer.toString('utf8'), 'OggS-test-audio-bytes');
+  }
+
+  const badMime = validateTranscribePayload({
+    audioBase64: sampleAudio,
+    mimeType: 'application/octet-stream',
+  });
+  assert.equal(badMime.ok, false);
+  if (!badMime.ok) assert.equal(badMime.status, 400);
+
+  const badBase64 = validateTranscribePayload({
+    audioBase64: '!!!not-valid-base64!!!',
+    mimeType: 'audio/webm',
+  });
+  assert.equal(badBase64.ok, false);
+  if (!badBase64.ok) assert.equal(badBase64.status, 400);
+
+  const oversizedBase64 = Buffer.alloc(MAX_AUDIO_BYTES + 64, 1).toString('base64');
+  const oversized = validateTranscribePayload({
+    audioBase64: oversizedBase64,
+    mimeType: 'audio/wav',
+  });
+  assert.equal(oversized.ok, false);
+  if (!oversized.ok) assert.equal(oversized.status, 413);
+});
+

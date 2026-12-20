@@ -181,12 +181,32 @@ function supportsGoogleSearch(modelName: string): boolean {
   return !modelName.includes('flash-lite');
 }
 
-export const VISION_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.1-flash-lite'] as const;
+export const VISION_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 export const RETRY_BACKOFF_DELAYS_MS = [1000, 2000] as const;
-export const TTFT_TIMEOUT_MS = 6500;
+export const TTFT_TIMEOUT_MS = 3000;
+export const RAG_LOOKUP_TIMEOUT_MS = 350;
 export const GEMINI_TOTAL_STREAM_TIMEOUT_MS = 22000;
 export const PASS2_MAX_PASS1_MS = 2800;
 export const PASS2_SUFFICIENT_EVIDENCE_COUNT = 3;
+
+export async function withTimeoutFallback<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const safePromise = promise.catch(() => fallback);
+  const timeoutPromise = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), timeoutMs);
+  });
+  try {
+    return await Promise.race([safePromise, timeoutPromise]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+}
 
 const COMPLEX_THINKING_PATTERN =
   /\b(arquitectura|analiza|an[aá]lisis|compara|comparativa|depura|optimiza|explica\s+paso\s+a\s+paso|paso\s+a\s+paso|refactoriza|audita|diagnostica|architecture|analyze|compare|debug|optimize|step\s+by\s+step)\b/i;
@@ -229,15 +249,15 @@ export function resolveGroqCandidateModels(
   isVision = false
 ): string[] {
   if (isVision) {
-    return ['qwen/qwen3.8-27b', 'llama-3.2-11b-vision-preview'];
+    return [
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+      'meta-llama/llama-4-maverick-17b-128e-instruct',
+    ];
   }
   const isFastGeneralChat =
-    (classification.intent === 'text' ||
-      classification.intent === 'identity' ||
-      classification.intent === 'time_date') &&
-    prompt.trim().length < 140 &&
+    classification.intent !== 'code' &&
     !classification.requiresLiveSearch &&
-    !classification.isListOrComparison;
+    (prompt.trim().length < 280 || !classification.isListOrComparison);
   if (isFastGeneralChat) {
     return ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b'];
   }
@@ -329,15 +349,24 @@ export function getGeminiCandidateModels(
     new Set(
       [
         isValidGeminiChatModel(configured) ? configured : '',
-        'gemini-3.8-flash',
-        'gemini-3.1-flash-lite',
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
       ].filter(Boolean)
     )
   );
 }
 
-export function getProviderChainOrder(hasImages: boolean): string[] {
-  return hasImages ? ['Google AI Studio'] : ['OpenRouter', 'Google AI Studio', 'Groq'];
+export function getProviderChainOrder(
+  hasImages: boolean,
+  requiresLiveSearch = false
+): string[] {
+  if (hasImages) {
+    return ['Google AI Studio', 'Groq'];
+  }
+  if (requiresLiveSearch) {
+    return ['Google AI Studio', 'Groq', 'OpenRouter'];
+  }
+  return ['Groq', 'Google AI Studio', 'OpenRouter'];
 }
 
 // ── OpenRouter (Primario para Chat rotando entre :free) ──────────────────────
@@ -847,6 +876,8 @@ async function* callGroqLastResort(params: {
   const maxTokens =
     classification.intent === 'code'
       ? Math.min(envMaxTokens, 1800)
+      : classification.intent === 'vision'
+      ? Math.min(envMaxTokens, 1024)
       : Math.min(envMaxTokens, 550);
 
   type GroqMessage =
@@ -1117,7 +1148,7 @@ export async function* routeAndStream(params: {
 
   if (skipCriticalPipeline) {
     if (historyPromise) {
-      resolvedHistory = await historyPromise;
+      resolvedHistory = await withTimeoutFallback(historyPromise, RAG_LOOKUP_TIMEOUT_MS, history);
     }
   } else {
     // 1. Detectar si el usuario está enseñando o corrigiendo un dato (Contrato 3 & 5)
@@ -1129,18 +1160,51 @@ export async function* routeAndStream(params: {
       !signal?.aborted;
     const volatility = shouldCheckLiveWeb ? detectVolatility(prompt) : 'durable';
 
-    // Paralelizar lecturas independientes de Turso (historial + presupuesto + memoria + caché web)
+    const defaultBudget = {
+      searchesUsed: 0,
+      searchesMax: isAuthenticated
+        ? BUDGET_LIMITS.AUTH_SEARCHES_PER_DAY
+        : BUDGET_LIMITS.ANON_SEARCHES_PER_DAY,
+      judgeCallsUsed: 0,
+      judgeCallsMax: BUDGET_LIMITS.JUDGE_CALLS_PER_DAY,
+      distillationsUsed: 0,
+      distillationsMax: BUDGET_LIMITS.DISTILLATIONS_PER_DAY,
+      correctionsUsed: 0,
+      correctionsMax: BUDGET_LIMITS.CORRECTIONS_PER_DAY,
+      allowSecondPass: true,
+      highConfidenceDistillOnly: false,
+      searchExhausted: false,
+      judgeExhausted: false,
+      correctionExhausted: false,
+    };
+    const emptyRagResult = { entries: [] as KnowledgeEntry[], prefiltered: false, method: 'empty' as const };
+
+    // Paralelizar lecturas independientes de Turso con timeout estricto de 350ms para RAG/pre-consultas
     const [loadedHistory, budget, retrieved, cached] = await Promise.all([
-      historyPromise ? historyPromise : Promise.resolve(history),
-      store.getBudgetStatus(userId, isAuthenticated),
-      store.retrieveRelevant({
-        userId,
-        query: prompt,
-        limit: 5,
-        geminiApiKey: keys?.geminiKey,
-      }),
+      historyPromise
+        ? withTimeoutFallback(historyPromise, RAG_LOOKUP_TIMEOUT_MS, history)
+        : Promise.resolve(history),
+      withTimeoutFallback(
+        store.getBudgetStatus(userId, isAuthenticated),
+        RAG_LOOKUP_TIMEOUT_MS,
+        defaultBudget
+      ),
+      withTimeoutFallback(
+        store.retrieveRelevant({
+          userId,
+          query: prompt,
+          limit: 5,
+          geminiApiKey: keys?.geminiKey,
+        }),
+        RAG_LOOKUP_TIMEOUT_MS,
+        emptyRagResult
+      ),
       shouldCheckLiveWeb
-        ? store.getCachedVerification<CachedWebPackage>(prompt, volatility, timezone)
+        ? withTimeoutFallback(
+            store.getCachedVerification<CachedWebPackage>(prompt, volatility, timezone),
+            RAG_LOOKUP_TIMEOUT_MS,
+            null
+          )
         : Promise.resolve(null),
     ]);
 
@@ -1507,74 +1571,50 @@ export async function* routeAndStream(params: {
     criticalEvaluationBlock
   );
 
-  // Contrato 1 — Cadena de Chat: OpenRouter (:free) primario -> gemini-3.8-flash fallback -> Groq último recurso
+  // Cadena dinámica:
+  // - Visión: Google AI Studio (gemini-2.5-flash -> lite) -> Groq Vision (llama-4-scout -> maverick)
+  // - Búsqueda web en vivo: Google AI Studio (con Google Search grounding) -> Groq -> OpenRouter
+  // - Chat directo sin búsqueda web: Groq (Llama ultra-rápido <300ms TTFT) -> Google AI Studio -> OpenRouter
   type ChainEntry = [string, () => AsyncGenerator<string, void, unknown>];
-  let chain: ChainEntry[];
+  const providerFactories: Record<string, () => AsyncGenerator<string, void, unknown>> = {
+    'Google AI Studio': () =>
+      callGemini({
+        prompt,
+        mode,
+        history: resolvedHistory,
+        images: hasImages ? images : null,
+        classification,
+        systemInstruction,
+        sourcesOut: collectedSources,
+        apiKey: keys?.geminiKey,
+        ...(hasImages ? { forceModels: getVisionCandidateModels() } : {}),
+        signal,
+      }),
+    Groq: () =>
+      callGroqLastResort({
+        prompt,
+        history: resolvedHistory,
+        images: hasImages ? images : null,
+        classification,
+        systemInstruction,
+        apiKey: keys?.groqKey,
+        signal,
+      }),
+    OpenRouter: () =>
+      callOpenRouter({
+        prompt,
+        history: resolvedHistory,
+        classification,
+        systemInstruction,
+        apiKey: keys?.openrouterKey,
+        signal,
+      }),
+  };
 
-  if (hasImages) {
-    // Multimodalidad: gemini-3.8-flash con fallback automático a gemini-3.1-flash-lite (ignorando OpenRouter y Groq)
-    chain = [
-      [
-        'Google AI Studio',
-        () =>
-          callGemini({
-            prompt,
-            mode,
-            history: resolvedHistory,
-            images,
-            classification,
-            systemInstruction,
-            sourcesOut: collectedSources,
-            apiKey: keys?.geminiKey,
-            forceModels: getVisionCandidateModels(),
-            signal,
-          }),
-      ],
-    ];
-  } else {
-    chain = [
-      [
-        'OpenRouter',
-        () =>
-          callOpenRouter({
-            prompt,
-            history: resolvedHistory,
-            classification,
-            systemInstruction,
-            apiKey: keys?.openrouterKey,
-            signal,
-          }),
-      ],
-      [
-        'Google AI Studio',
-        () =>
-          callGemini({
-            prompt,
-            mode,
-            history: resolvedHistory,
-            images: null,
-            classification,
-            systemInstruction,
-            sourcesOut: collectedSources,
-            apiKey: keys?.geminiKey,
-            signal,
-          }),
-      ],
-      [
-        'Groq',
-        () =>
-          callGroqLastResort({
-            prompt,
-            history: resolvedHistory,
-            images: null,
-            classification,
-            systemInstruction,
-            apiKey: keys?.groqKey,
-            signal,
-          }),
-      ],
-    ];
-  }
+  const providerOrder = getProviderChainOrder(hasImages, classification.requiresLiveSearch);
+  const chain: ChainEntry[] = providerOrder
+    .filter((name) => Boolean(providerFactories[name]))
+    .map((name) => [name, providerFactories[name]]);
 
   let activeProvider: string | null = null;
   let streamSuccessful = false;
@@ -1641,12 +1681,13 @@ export async function* routeAndStream(params: {
   const totalLatencyMs = Date.now() - startTime;
 
   if (!streamSuccessful || !activeProvider) {
-    const missingGeminiKey =
-      hasImages && !((keys?.geminiKey || process.env.GEMINI_API_KEY || '').trim());
+    const hasGeminiVisionKey = Boolean((keys?.geminiKey || process.env.GEMINI_API_KEY || '').trim());
+    const hasGroqVisionKey = Boolean((keys?.groqKey || process.env.GROQ_API_KEY || '').trim());
+    const missingVisionKeys = hasImages && !hasGeminiVisionKey && !hasGroqVisionKey;
     yield {
       type: 'error',
-      message: missingGeminiKey
-        ? 'GEMINI_API_KEY no configurada. Agrégala en Ajustes (BYOK) o en el servidor para analizar imágenes.'
+      message: missingVisionKeys
+        ? 'GEMINI_API_KEY o GROQ_API_KEY no configuradas. Agrégalas en Ajustes (BYOK) o en el servidor para analizar imágenes.'
         : hasImages
         ? 'El proveedor de visión está experimentando alta demanda. Por favor, intenta de nuevo en unos segundos.'
         : 'Todos los proveedores se encuentran temporalmente agotados o con límite de cuota (429/5xx).',
