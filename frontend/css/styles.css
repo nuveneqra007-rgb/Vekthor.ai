@@ -2937,4 +2937,77 @@ html, body {
   }
 }
 
+/* ── Badge Claro del Motor en Cabecera de Respuestas (Vekthor-1 / Vekthor Auto) ── */
+.proof-of-routing {
+  align-items: flex-start;
+  gap: 10px;
+}
 
+.routing-meta-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.routing-provider.engine-badge {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-ui);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.005em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.routing-provider.engine-badge.is-auto {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #E4E4E7;
+}
+
+.routing-provider.engine-badge.is-vekthor1 {
+  background: rgba(192, 132, 252, 0.15);
+  border: 1px solid rgba(192, 132, 252, 0.36);
+  color: #E9D5FF;
+}
+
+.verification-status {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+@media (max-width: 768px) {
+  .proof-of-routing {
+    padding: 8px 12px 0;
+    gap: 8px;
+  }
+
+  .routing-meta-left {
+    gap: 5px 6px;
+  }
+
+  .routing-provider.engine-badge {
+    font-size: 0.71rem;
+    padding: 2px 8px;
+  }
+
+  .verification-status {
+    font-size: 0.72rem;
+    gap: 4px;
+  }
+
+  .verification-pct {
+    font-size: 0.7rem;
+  }
+}

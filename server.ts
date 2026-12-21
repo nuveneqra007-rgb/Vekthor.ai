@@ -15,8 +15,10 @@ import {
   isValidId,
 } from './src/memory.ts';
 import {
+  maskPublicProviderName,
   RAG_LOOKUP_TIMEOUT_MS,
   routeAndStream,
+  sanitizePublicSseEvent,
   validateChatEngine,
   withTimeoutFallback,
   type ByokKeys,
@@ -367,7 +369,10 @@ apiRouter.get('/telemetry', (req, res) => {
 apiRouter.get('/sessions', async (req, res) => {
   const userId = resolveAuthenticatedUser(req, res);
   const query = typeof req.query.q === 'string' ? req.query.q.slice(0, 100) : '';
-  const sessions = await getSessions(userId, query);
+  const sessions = (await getSessions(userId, query)).map((s) => ({
+    ...s,
+    last_provider: maskPublicProviderName(s.last_provider),
+  }));
   res.json({ sessions });
 });
 
@@ -384,7 +389,10 @@ apiRouter.get('/history', async (req, res) => {
     res.status(400).json({ detail: 'session_id inválido o requerido' });
     return;
   }
-  const history = await getHistory(sessionId, userId);
+  const history = (await getHistory(sessionId, userId)).map((entry) => ({
+    ...entry,
+    provider: maskPublicProviderName(entry.provider),
+  }));
   res.json({ history, session_id: sessionId });
 });
 
@@ -543,16 +551,18 @@ apiRouter.post('/chat', async (req, res) => {
       isAuthenticated: false,
       keys,
       signal: abortController.signal,
+      maskPublicEvents: true,
     })) {
       if (abortController.signal.aborted) break;
-      if (event.type === 'chunk' && event.text) {
-        finalText += event.text;
-      } else if (event.type === 'done') {
-        if (event.full_text) finalText = event.full_text;
-        usedProvider = event.provider || 'Unknown';
-        totalLatency = event.latency_ms ?? 0.0;
+      const publicEvent = sanitizePublicSseEvent(event);
+      if (publicEvent.type === 'chunk' && publicEvent.text) {
+        finalText += publicEvent.text;
+      } else if (publicEvent.type === 'done') {
+        if (publicEvent.full_text) finalText = publicEvent.full_text;
+        usedProvider = maskPublicProviderName(publicEvent.provider);
+        totalLatency = publicEvent.latency_ms ?? 0.0;
       }
-      res.write(`data: ${JSON.stringify(event)}\n\n`);
+      res.write(`data: ${JSON.stringify(publicEvent)}\n\n`);
     }
     streamCompleted = !abortController.signal.aborted;
   } catch (err) {

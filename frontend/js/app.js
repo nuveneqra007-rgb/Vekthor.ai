@@ -84,6 +84,16 @@ function formatUiEngineName(providerName) {
   return 'Vekthor Auto';
 }
 
+function applyEngineBadge(providerEl, providerName) {
+  if (!providerEl) return;
+  const label = formatUiEngineName(providerName);
+  const isVekthor1 = label === 'Vekthor-1';
+  providerEl.hidden = false;
+  providerEl.textContent = label;
+  providerEl.className = `routing-provider engine-badge ${isVekthor1 ? 'is-vekthor1' : 'is-auto'}`;
+  providerEl.setAttribute('data-engine-badge', isVekthor1 ? 'vekthor-1' : 'auto');
+}
+
 // Application State
 let isStreaming = false;
 let activeStreamController = null;
@@ -1175,8 +1185,12 @@ function createAssistantBubble({ initialProvider = 'Pensando…', initialLatency
   sparkEl.textContent = '✦';
 
   const providerEl = document.createElement('span');
-  providerEl.className = 'routing-provider';
-  providerEl.textContent = isStatic ? formatUiEngineName(initialProvider) : initialProvider;
+  if (isStatic) {
+    applyEngineBadge(providerEl, initialProvider);
+  } else {
+    providerEl.className = 'routing-provider';
+    providerEl.textContent = initialProvider;
+  }
 
   const latencyEl = document.createElement('span');
   latencyEl.className = 'routing-latency';
@@ -1459,6 +1473,7 @@ async function handleSend() {
             if (isFirstChunk) {
               contentEl.innerHTML = '';
               contentEl.classList.add('streaming');
+              applyEngineBadge(providerEl, event.provider);
               isFirstChunk = false;
             }
             accumulatedText += event.text;
@@ -1474,8 +1489,7 @@ async function handleSend() {
             contentEl.innerHTML = sanitizeMarkdown(finalBody);
             enhanceCodeBlocks(contentEl);
 
-            providerEl.className = 'routing-provider';
-            providerEl.textContent = formatUiEngineName(event.provider);
+            applyEngineBadge(providerEl, event.provider);
             latencyEl.textContent = '';
 
             if (event.verification && event.verification.showUi !== false) {
@@ -1941,8 +1955,8 @@ let knowledgeSearchTimer = null;
 
 function renderVerificationHeader(metaLeft, providerEl, latencyEl, verification) {
   if (!metaLeft || !verification) return;
-  providerEl.hidden = true;
-  latencyEl.hidden = true;
+  if (providerEl) providerEl.hidden = false;
+  if (latencyEl) latencyEl.hidden = true;
 
   const existing = metaLeft.querySelector('.verification-status');
   if (existing) existing.remove();
