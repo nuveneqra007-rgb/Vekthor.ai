@@ -1,0 +1,69 @@
+name: Vekthor CI & Automation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Todos los domingos a las 04:00 UTC (00:00 hora de Santo Domingo)
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality-and-ml-gate:
+    name: Typecheck, Tests Críticos y Dataset Vekthor-1
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: TypeScript check (tsc --noEmit)
+        run: npm run lint
+
+      - name: Tests críticos (router, seguridad y memoria)
+        run: npm run test:critical
+
+      - name: Validar dataset QLoRA de Vekthor-1
+        run: python3 ml/validate_dataset.py
+
+  turso-rag-maintenance:
+    name: Mantenimiento semanal de memoria RAG (Turso)
+    runs-on: ubuntu-latest
+    needs: quality-and-ml-gate
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Purgar entradas vencidas y reportar salud RAG
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: npm run db:maintain

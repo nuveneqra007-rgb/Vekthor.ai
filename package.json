@@ -12,6 +12,7 @@
     "start": "node server.ts",
     "lint": "tsc --noEmit",
     "db:init": "tsx scripts/init-turso.ts",
+    "db:maintain": "tsx scripts/maintain-knowledge.ts",
     "test:critical": "tsx --test src/critical.test.ts src/knowledge.test.ts",
     "test:ping:embed": "node test/embedding-ping.test.js",
     "test:ping:gemini": "node test/gemini-chat-fallback.test.js",
