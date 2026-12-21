@@ -33,6 +33,9 @@ const voiceTimerEl = $('voice-timer');
 const voiceStatusActions = $('voice-status-actions');
 const voiceCancelBtn = $('voice-cancel-btn');
 const voiceStopBtn = $('voice-stop-btn');
+const engineSelector = $('engine-selector');
+const engineOptAuto = $('engine-opt-auto');
+const engineOptVekthor1 = $('engine-opt-vekthor1');
 
 // Topbar & Telemetry Drawer DOM
 const statusGemini = $('status-gemini');
@@ -61,7 +64,25 @@ const eventFeed = $('event-feed');
 // ── Deleted Sessions Tombstone Manager (Persistencia en LocalStorage) ────────
 const DELETED_SESSIONS_KEY = 'vekthor_deleted_sessions';
 const BYOK_STORAGE_KEY = 'vekthor_byok_keys';
+const ENGINE_STORAGE_KEY = 'vekthor_engine';
+const ALLOWED_ENGINES = new Set(['auto', 'vekthor-1']);
 const SAFE_SESSION_ID_REGEX = /^chat_[a-zA-Z0-9_-]{4,64}$/;
+
+function loadSelectedEngine() {
+  try {
+    const saved = localStorage.getItem(ENGINE_STORAGE_KEY);
+    if (saved && ALLOWED_ENGINES.has(saved)) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'auto';
+}
+
+function formatUiEngineName(providerName) {
+  const p = String(providerName || '').trim().toLowerCase();
+  if (p === 'vekthor-1' || p.includes('vekthor-1')) return 'Vekthor-1';
+  return 'Vekthor Auto';
+}
 
 // Application State
 let isStreaming = false;
@@ -69,7 +90,59 @@ let activeStreamController = null;
 let attachedImages = [];
 let sessionsCache = [];
 let activeSessionId = getOrCreateSessionId();
+let selectedEngine = loadSelectedEngine();
 let noticeTimer = null;
+
+function applyEngineSelectorUI(engine) {
+  const normalized = ALLOWED_ENGINES.has(engine) ? engine : 'auto';
+  const isAuto = normalized === 'auto';
+  if (engineOptAuto) {
+    engineOptAuto.classList.toggle('is-active', isAuto);
+    engineOptAuto.setAttribute('aria-checked', String(isAuto));
+    engineOptAuto.tabIndex = isAuto ? 0 : -1;
+  }
+  if (engineOptVekthor1) {
+    engineOptVekthor1.classList.toggle('is-active', !isAuto);
+    engineOptVekthor1.setAttribute('aria-checked', String(!isAuto));
+    engineOptVekthor1.tabIndex = !isAuto ? 0 : -1;
+  }
+  if (chatTextarea) {
+    chatTextarea.placeholder = isAuto
+      ? 'Pregúntale algo a Vekthor AI...'
+      : 'Pregúntale algo a Vekthor-1...';
+  }
+}
+
+function setSelectedEngine(nextEngine) {
+  selectedEngine = ALLOWED_ENGINES.has(nextEngine) ? nextEngine : 'auto';
+  try {
+    localStorage.setItem(ENGINE_STORAGE_KEY, selectedEngine);
+  } catch {
+    // ignore storage errors
+  }
+  applyEngineSelectorUI(selectedEngine);
+}
+
+if (engineSelector) {
+  const engineOptions = [engineOptAuto, engineOptVekthor1].filter(Boolean);
+  engineOptions.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-engine');
+      setSelectedEngine(target);
+    });
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const nextBtn = btn === engineOptAuto ? engineOptVekthor1 : engineOptAuto;
+        if (nextBtn) {
+          setSelectedEngine(nextBtn.getAttribute('data-engine'));
+          nextBtn.focus();
+        }
+      }
+    });
+  });
+  applyEngineSelectorUI(selectedEngine);
+}
 
 function loadByokKeys() {
   try {
@@ -641,7 +714,7 @@ function startBrowserSpeechRecognition(noticeMessage = '') {
   if (!SpeechCtor) {
     showDockNotice(
       noticeMessage ||
-        'Tu navegador no soporta dictado de voz. Configura GROQ_API_KEY o usa Chrome/Edge.'
+        'Tu navegador no soporta dictado de voz. Usa Chrome o Edge para grabar audio.'
     );
     setVoiceUiState('idle');
     return;
@@ -760,11 +833,11 @@ async function transcribeRecordedBlob(blob, mimeType) {
         setVoiceUiState('idle');
         if (getSpeechRecognitionCtor()) {
           startBrowserSpeechRecognition(
-            'Transcripción en servidor sin clave Groq: activando dictado directo del navegador.'
+            'Activando dictado directo del navegador.'
           );
         } else {
           showDockNotice(
-            payload?.detail || 'Configura una clave de Groq (BYOK) para transcribir notas de voz.'
+            'La transcripción de voz en el servidor no está disponible en este momento.'
           );
         }
         return;
@@ -1103,7 +1176,7 @@ function createAssistantBubble({ initialProvider = 'Pensando…', initialLatency
 
   const providerEl = document.createElement('span');
   providerEl.className = 'routing-provider';
-  providerEl.textContent = isStatic ? 'Vekthor AI' : initialProvider;
+  providerEl.textContent = isStatic ? formatUiEngineName(initialProvider) : initialProvider;
 
   const latencyEl = document.createElement('span');
   latencyEl.className = 'routing-latency';
@@ -1309,6 +1382,7 @@ async function handleSend() {
       body: JSON.stringify({
         message: promptText,
         mode: 'auto',
+        engine: selectedEngine,
         session_id: activeSessionId,
         images: sentImages.length > 0 ? sentImages : null,
         timezone: detectedTimezone,
@@ -1401,16 +1475,8 @@ async function handleSend() {
             enhanceCodeBlocks(contentEl);
 
             providerEl.className = 'routing-provider';
-            providerEl.textContent = 'Vekthor AI';
+            providerEl.textContent = formatUiEngineName(event.provider);
             latencyEl.textContent = '';
-            if (labelBtn) {
-              const techInfo = `${event.provider} · ${event.latency_ms} ms`;
-              labelBtn.title = techInfo;
-              labelBtn.onclick = () => {
-                labelBtn.textContent =
-                  labelBtn.textContent === 'Proof of Routing' ? techInfo : 'Proof of Routing';
-              };
-            }
 
             if (event.verification && event.verification.showUi !== false) {
               shouldDelayedMemoryRefresh = true;
@@ -1423,10 +1489,6 @@ async function handleSend() {
 
             if (Array.isArray(event.sources) && event.sources.length > 0) {
               renderGroundingSources(routingSourcesEl, event.sources);
-            }
-
-            if (event.failover_note) {
-              routingNoteEl.innerHTML = sanitizeMarkdown(event.failover_note);
             }
           } else if (event.type === 'error') {
             receivedTerminalEvent = true;
@@ -1673,7 +1735,7 @@ function renderSessionList() {
     const meta = document.createElement('span');
     meta.className = 'history-item-meta';
     const msgLabel = sess.message_count === 1 ? '1 turno' : `${sess.message_count} turnos`;
-    meta.textContent = `${sess.last_provider} · ${msgLabel}`;
+    meta.textContent = `${formatUiEngineName(sess.last_provider)} · ${msgLabel}`;
 
     content.appendChild(title);
     content.appendChild(meta);
@@ -1754,7 +1816,7 @@ async function loadSessionHistory(sess) {
       entries.forEach((entry) => {
         renderUserMessage(entry.message);
         const { contentEl, copyResponseBtn } = createAssistantBubble({
-          initialProvider: 'Vekthor AI',
+          initialProvider: formatUiEngineName(entry.provider),
           initialLatency: null,
           isStatic: true,
         });

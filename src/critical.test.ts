@@ -27,6 +27,14 @@ import {
   normalizeAudioMimeType,
   validateTranscribePayload,
 } from './transcribe.ts';
+import {
+  getProviderChainOrder,
+  resolveVekthor1EndpointUrl,
+  routeAndStream,
+  validateChatEngine,
+  VEKTHOR1_PROVIDER_NAME,
+  VEKTHOR1_TTFT_TIMEOUT_MS,
+} from './router.ts';
 
 test('normalizeCacheKey normalizes accents, typos, stopwords, and token ordering', () => {
   const a = normalizeCacheKey('¿Oye Vekthor, cuándo juegan las Agulas Cibaenas hoy 29 de noviembre?', 'sports_event', 'America/Santo_Domingo');
@@ -357,4 +365,238 @@ test('validateTranscribePayload strictly enforces allowed audio MIME types, 4 MB
   assert.equal(oversized.ok, false);
   if (!oversized.ok) assert.equal(oversized.status, 413);
 });
+
+test('validateChatEngine strictly enforces auto | vekthor-1 allowlist and resolveVekthor1EndpointUrl enforces anti-SSRF', () => {
+  assert.deepEqual(validateChatEngine(undefined), { ok: true, engine: 'auto' });
+  assert.deepEqual(validateChatEngine(null), { ok: true, engine: 'auto' });
+  assert.deepEqual(validateChatEngine('auto'), { ok: true, engine: 'auto' });
+  assert.deepEqual(validateChatEngine('vekthor-1'), { ok: true, engine: 'vekthor-1' });
+
+  const invalidEngines: unknown[] = [
+    '',
+    'gemini',
+    'groq',
+    'openrouter',
+    'llama',
+    'qwen',
+    'vekthor-2',
+    'https://evil.example/v1/chat/completions',
+    123,
+    true,
+    {},
+    ['vekthor-1'],
+  ];
+  for (const candidate of invalidEngines) {
+    const res = validateChatEngine(candidate);
+    assert.equal(res.ok, false, `Expected validateChatEngine(${JSON.stringify(candidate)}) to fail`);
+  }
+
+  // Anti-SSRF: only server env var public HTTP(S) URLs are accepted
+  assert.equal(VEKTHOR1_TTFT_TIMEOUT_MS, 8000);
+  assert.equal(
+    resolveVekthor1EndpointUrl({ VEKTHOR1_API_URL: 'https://alexanderlopez768-vekthor-1.hf.space/' }),
+    'https://alexanderlopez768-vekthor-1.hf.space/v1/chat/completions'
+  );
+  assert.equal(
+    resolveVekthor1EndpointUrl({ VEKTHOR1_API_URL: 'https://alexanderlopez768-vekthor-1.hf.space/v1' }),
+    'https://alexanderlopez768-vekthor-1.hf.space/v1/chat/completions'
+  );
+  assert.equal(
+    resolveVekthor1EndpointUrl({ VEKTHOR1_API_URL: 'https://alexanderlopez768-vekthor-1.hf.space/v1/chat/completions' }),
+    'https://alexanderlopez768-vekthor-1.hf.space/v1/chat/completions'
+  );
+
+  const unsafeEnvUrls = [
+    '',
+    'http://127.0.0.1:7860',
+    'http://localhost:7860',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.5:7860',
+    'http://192.168.1.20:7860',
+    'http://[::1]:7860',
+    'https://user:pass@alexanderlopez768-vekthor-1.hf.space',
+    'file:///etc/passwd',
+  ];
+  for (const unsafeUrl of unsafeEnvUrls) {
+    assert.equal(
+      resolveVekthor1EndpointUrl({ VEKTHOR1_API_URL: unsafeUrl }),
+      null,
+      `Expected resolveVekthor1EndpointUrl(${JSON.stringify(unsafeUrl)}) to be null`
+    );
+  }
+});
+
+test('Vekthor-1 is selected for text/code when VEKTHOR1_API_URL is configured and streams real SSE tokens', async () => {
+  assert.deepEqual(
+    getProviderChainOrder(false, false, 'vekthor-1', true),
+    [VEKTHOR1_PROVIDER_NAME, 'Groq', 'Google AI Studio', 'OpenRouter']
+  );
+  assert.deepEqual(
+    getProviderChainOrder(false, false, 'auto', true),
+    ['Groq', 'Google AI Studio', 'OpenRouter']
+  );
+
+  const prevUrl = process.env.VEKTHOR1_API_URL;
+  const prevKey = process.env.VEKTHOR1_API_KEY;
+  process.env.VEKTHOR1_API_URL = 'https://vekthor-1-space.hf.space';
+  process.env.VEKTHOR1_API_KEY = 'vk_test_secret_token';
+
+  const captured = {
+    url: '',
+    auth: '',
+    redirect: '',
+    body: null as Record<string, unknown> | null,
+  };
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    captured.url = String(input);
+    const hdrs = (init?.headers || {}) as Record<string, string>;
+    captured.auth = hdrs.Authorization || '';
+    captured.redirect = String(init?.redirect || '');
+    captured.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+
+    const encoder = new TextEncoder();
+    const sseBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('data: {"choices":[{"delta":{"content":"Hola desde "}}]}\n\n')
+        );
+        controller.enqueue(
+          encoder.encode('data: {"choices":[{"delta":{"content":"Vekthor-1!"}}]}\n\n')
+        );
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(sseBody, {
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+    });
+  };
+
+  try {
+    const events: Array<{ type: string; provider?: string; text?: string; full_text?: string }> = [];
+    for await (const ev of routeAndStream({
+      prompt: 'Escribe una función corta en TypeScript para sumar dos números',
+      engine: 'vekthor-1',
+      fetchImpl: mockFetch,
+    })) {
+      events.push(ev);
+    }
+
+    assert.equal(captured.url, 'https://vekthor-1-space.hf.space/v1/chat/completions');
+    assert.equal(captured.auth, 'Bearer vk_test_secret_token');
+    assert.equal(captured.redirect, 'manual');
+    assert.equal(captured.body?.model, 'vekthor-1');
+    assert.equal(captured.body?.stream, true);
+
+    const chunks = events.filter((e) => e.type === 'chunk').map((e) => e.text).join('');
+    assert.equal(chunks, 'Hola desde Vekthor-1!');
+
+    const doneEvent = events.find((e) => e.type === 'done');
+    assert.ok(doneEvent, 'Expected a done event');
+    assert.equal(doneEvent?.provider, VEKTHOR1_PROVIDER_NAME);
+    assert.equal(doneEvent?.full_text, 'Hola desde Vekthor-1!');
+  } finally {
+    if (prevUrl !== undefined) process.env.VEKTHOR1_API_URL = prevUrl;
+    else delete process.env.VEKTHOR1_API_URL;
+    if (prevKey !== undefined) process.env.VEKTHOR1_API_KEY = prevKey;
+    else delete process.env.VEKTHOR1_API_KEY;
+  }
+});
+
+test('Vekthor-1 transparently falls back to Vekthor Auto on images, live search, HTTP failure, or TTFT timeout', async () => {
+  // 1. Images & live web search skip Vekthor-1 directly in chain order
+  assert.deepEqual(
+    getProviderChainOrder(true, false, 'vekthor-1', true),
+    ['Google AI Studio', 'Groq']
+  );
+  assert.deepEqual(
+    getProviderChainOrder(false, true, 'vekthor-1', true),
+    ['Google AI Studio', 'Groq', 'OpenRouter']
+  );
+  assert.deepEqual(
+    getProviderChainOrder(false, false, 'vekthor-1', false),
+    ['Groq', 'Google AI Studio', 'OpenRouter']
+  );
+
+  const prevUrl = process.env.VEKTHOR1_API_URL;
+  process.env.VEKTHOR1_API_URL = 'https://vekthor-1-space.hf.space';
+
+  try {
+    // 2. Image request with engine='vekthor-1' bypasses Vekthor-1 completely
+    let vekthor1CalledForImage = false;
+    const imageEvents: Array<{ type: string; provider?: string; full_text?: string }> = [];
+    for await (const ev of routeAndStream({
+      prompt: 'Describe esta imagen',
+      engine: 'vekthor-1',
+      images: ['data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII='],
+      fetchImpl: async () => {
+        vekthor1CalledForImage = true;
+        throw new Error('Should not be called for images');
+      },
+      providerOverrides: {
+        'Google AI Studio': async function* () {
+          yield 'Imagen analizada por Vekthor Auto';
+        },
+      },
+    })) {
+      imageEvents.push(ev);
+    }
+    assert.equal(vekthor1CalledForImage, false);
+    const imgDone = imageEvents.find((e) => e.type === 'done');
+    assert.equal(imgDone?.full_text, 'Imagen analizada por Vekthor Auto');
+
+    // 3. Space sleeping / HTTP 503 falls back automatically to Vekthor Auto without errors
+    const failEvents: Array<{ type: string; provider?: string; full_text?: string; failover_note?: string }> = [];
+    for await (const ev of routeAndStream({
+      prompt: 'Explícame qué es una promesa en JavaScript',
+      engine: 'vekthor-1',
+      fetchImpl: async () => new Response('Space is sleeping', { status: 503 }),
+      providerOverrides: {
+        Groq: async function* () {
+          yield 'Respuesta fluida desde Vekthor Auto tras 503';
+        },
+      },
+    })) {
+      failEvents.push(ev);
+    }
+    assert.equal(failEvents.some((e) => e.type === 'error'), false);
+    const failDone = failEvents.find((e) => e.type === 'done');
+    assert.equal(failDone?.full_text, 'Respuesta fluida desde Vekthor Auto tras 503');
+    assert.equal(failDone?.failover_note, '');
+
+    // 4. TTFT timeout falls back automatically to Vekthor Auto without errors
+    const timeoutEvents: Array<{ type: string; provider?: string; full_text?: string }> = [];
+    const hangingFetch: typeof fetch = async (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('Aborted', 'AbortError')),
+          { once: true }
+        );
+      });
+
+    for await (const ev of routeAndStream({
+      prompt: 'Explícame qué es un closure en JavaScript',
+      engine: 'vekthor-1',
+      vekthor1TtftTimeoutMs: 60,
+      fetchImpl: hangingFetch,
+      providerOverrides: {
+        Groq: async function* () {
+          yield 'Respuesta tras timeout TTFT de Vekthor-1';
+        },
+      },
+    })) {
+      timeoutEvents.push(ev);
+    }
+    assert.equal(timeoutEvents.some((e) => e.type === 'error'), false);
+    const timeoutDone = timeoutEvents.find((e) => e.type === 'done');
+    assert.equal(timeoutDone?.full_text, 'Respuesta tras timeout TTFT de Vekthor-1');
+  } finally {
+    if (prevUrl !== undefined) process.env.VEKTHOR1_API_URL = prevUrl;
+    else delete process.env.VEKTHOR1_API_URL;
+  }
+});
+
 

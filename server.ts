@@ -17,6 +17,7 @@ import {
 import {
   RAG_LOOKUP_TIMEOUT_MS,
   routeAndStream,
+  validateChatEngine,
   withTimeoutFallback,
   type ByokKeys,
 } from './src/router.ts';
@@ -432,6 +433,7 @@ apiRouter.post('/chat', async (req, res) => {
   const body = req.body as {
     message?: unknown;
     mode?: unknown;
+    engine?: unknown;
     session_id?: unknown;
     chat_id?: unknown;
     images?: unknown;
@@ -476,6 +478,13 @@ apiRouter.post('/chat', async (req, res) => {
 
   const allowedModes = new Set(['auto', 'reasoning', 'speed', 'code', 'deep']);
   const mode = typeof body?.mode === 'string' && allowedModes.has(body.mode) ? body.mode : 'auto';
+
+  const engineValidation = validateChatEngine(body?.engine);
+  if (!engineValidation.ok) {
+    res.status(400).json({ detail: engineValidation.detail });
+    return;
+  }
+  const engine = engineValidation.engine;
 
   const rawSessionId =
     typeof body?.session_id === 'string' && body.session_id.trim()
@@ -525,6 +534,7 @@ apiRouter.post('/chat', async (req, res) => {
     for await (const event of routeAndStream({
       prompt: userMsg,
       mode,
+      engine,
       historyPromise,
       images,
       timezone,

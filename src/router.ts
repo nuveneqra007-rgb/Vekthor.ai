@@ -11,6 +11,7 @@ import {
   extractQueryTokens,
   fetchLiveWebContext,
   formatEvidenceToContextBlock,
+  isSafePublicUrl,
   type LiveWebContext,
 } from './search.ts';
 import {
@@ -41,6 +42,11 @@ export interface GroundingSource {
   title: string;
   uri: string;
 }
+
+export type ChatEngine = 'auto' | 'vekthor-1';
+
+export const ALLOWED_CHAT_ENGINES = ['auto', 'vekthor-1'] as const;
+export const VEKTHOR1_PROVIDER_NAME = 'Vekthor-1';
 
 export interface ByokKeys {
   geminiKey?: string;
@@ -184,10 +190,65 @@ function supportsGoogleSearch(modelName: string): boolean {
 export const VISION_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 export const RETRY_BACKOFF_DELAYS_MS = [1000, 2000] as const;
 export const TTFT_TIMEOUT_MS = 3000;
+export const VEKTHOR1_TTFT_TIMEOUT_MS = 8000;
+export const VEKTHOR1_TOTAL_STREAM_TIMEOUT_MS = 45000;
 export const RAG_LOOKUP_TIMEOUT_MS = 350;
 export const GEMINI_TOTAL_STREAM_TIMEOUT_MS = 22000;
 export const PASS2_MAX_PASS1_MS = 2800;
 export const PASS2_SUFFICIENT_EVIDENCE_COUNT = 3;
+
+export function validateChatEngine(
+  raw: unknown
+): { ok: true; engine: ChatEngine } | { ok: false; detail: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, engine: 'auto' };
+  }
+  if (typeof raw !== 'string') {
+    return {
+      ok: false,
+      detail: "engine inválido. Valores permitidos: 'auto' o 'vekthor-1'.",
+    };
+  }
+  const trimmed = raw.trim();
+  if (trimmed === 'auto' || trimmed === 'vekthor-1') {
+    return { ok: true, engine: trimmed };
+  }
+  return {
+    ok: false,
+    detail: "engine inválido. Valores permitidos: 'auto' o 'vekthor-1'.",
+  };
+}
+
+/**
+ * Anti-SSRF: resuelve el endpoint de Vekthor-1 exclusivamente desde `process.env.VEKTHOR1_API_URL`,
+ * nunca desde entrada del cliente, y valida que apunte a una URL pública segura HTTP(S).
+ */
+export function resolveVekthor1EndpointUrl(
+  env: NodeJS.ProcessEnv = process.env
+): string | null {
+  const raw = (env.VEKTHOR1_API_URL || '').trim();
+  if (!raw) return null;
+
+  try {
+    const parsed = new URL(raw);
+    if (parsed.username || parsed.password) return null;
+    if (!isSafePublicUrl(parsed.toString())) return null;
+
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    let targetPath: string;
+    if (cleanPath.endsWith('/v1/chat/completions')) {
+      targetPath = cleanPath;
+    } else if (cleanPath.endsWith('/v1')) {
+      targetPath = `${cleanPath}/chat/completions`;
+    } else {
+      targetPath = `${cleanPath}/v1/chat/completions`;
+    }
+
+    return `${parsed.origin}${targetPath}`;
+  } catch {
+    return null;
+  }
+}
 
 export async function withTimeoutFallback<T>(
   promise: Promise<T>,
@@ -358,15 +419,230 @@ export function getGeminiCandidateModels(
 
 export function getProviderChainOrder(
   hasImages: boolean,
-  requiresLiveSearch = false
+  requiresLiveSearch = false,
+  engine: ChatEngine = 'auto',
+  hasVekthor1Endpoint = false
 ): string[] {
-  if (hasImages) {
-    return ['Google AI Studio', 'Groq'];
+  const autoChain = hasImages
+    ? ['Google AI Studio', 'Groq']
+    : requiresLiveSearch
+    ? ['Google AI Studio', 'Groq', 'OpenRouter']
+    : ['Groq', 'Google AI Studio', 'OpenRouter'];
+
+  if (
+    engine === 'vekthor-1' &&
+    !hasImages &&
+    !requiresLiveSearch &&
+    hasVekthor1Endpoint
+  ) {
+    return [VEKTHOR1_PROVIDER_NAME, ...autoChain];
   }
-  if (requiresLiveSearch) {
-    return ['Google AI Studio', 'Groq', 'OpenRouter'];
+
+  return autoChain;
+}
+
+// ── Vekthor-1 (Modelo propio OpenAI-compatible con streaming SSE real) ───────
+
+export async function* callVekthor1(params: {
+  prompt: string;
+  history: HistoryEntry[];
+  classification: PromptClassification;
+  systemInstruction: string;
+  signal?: AbortSignal;
+  env?: NodeJS.ProcessEnv;
+  ttftTimeoutMs?: number;
+  totalTimeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}): AsyncGenerator<string, void, unknown> {
+  const env = params.env ?? process.env;
+  const endpointUrl = resolveVekthor1EndpointUrl(env);
+  if (!endpointUrl) {
+    throw new Error('VEKTHOR1_API_URL no configurada o inválida');
   }
-  return ['Groq', 'Google AI Studio', 'OpenRouter'];
+
+  const { prompt, history, classification, systemInstruction, signal } = params;
+  const ttftTimeoutMs = params.ttftTimeoutMs ?? VEKTHOR1_TTFT_TIMEOUT_MS;
+  const totalTimeoutMs = params.totalTimeoutMs ?? VEKTHOR1_TOTAL_STREAM_TIMEOUT_MS;
+  const fetchFn = params.fetchImpl ?? fetch;
+  const isCode = classification.intent === 'code';
+
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: systemInstruction },
+  ];
+  for (const h of history) {
+    messages.push({ role: 'user', content: h.message });
+    messages.push({ role: 'assistant', content: h.response });
+  }
+  messages.push({ role: 'user', content: prompt });
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+  };
+  const apiKey = (env.VEKTHOR1_API_KEY || '').trim();
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  const { controller, cleanup } = createLinkedController(totalTimeoutMs, signal);
+  let receivedFirstToken = false;
+  let ttftTimedOut = false;
+  let ttftTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    if (!receivedFirstToken) {
+      ttftTimedOut = true;
+      controller.abort();
+    }
+  }, ttftTimeoutMs);
+
+  const clearTtft = () => {
+    if (ttftTimer !== null) {
+      clearTimeout(ttftTimer);
+      ttftTimer = null;
+    }
+  };
+
+  const abortPromise = new Promise<never>((_, reject) => {
+    const rejectAbort = () => {
+      reject(
+        new Error(
+          ttftTimedOut
+            ? `Vekthor-1 TTFT timeout (${ttftTimeoutMs}ms)`
+            : 'Vekthor-1 request aborted'
+        )
+      );
+    };
+    if (controller.signal.aborted) {
+      rejectAbort();
+      return;
+    }
+    controller.signal.addEventListener('abort', rejectAbort, { once: true });
+  });
+  abortPromise.catch(() => {});
+
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let streamedAny = false;
+
+  try {
+    const response = await Promise.race([
+      fetchFn(endpointUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: 'vekthor-1',
+          messages,
+          stream: true,
+          temperature: isCode ? 0.35 : 0.6,
+          max_tokens: isCode ? 1800 : 1024,
+        }),
+        redirect: 'manual',
+        signal: controller.signal,
+      }),
+      abortPromise,
+    ]);
+
+    if (response.status >= 300 && response.status < 400) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error(`Vekthor-1 redirect bloqueado (HTTP ${response.status})`);
+    }
+
+    if (!response.ok || !response.body) {
+      const errBody = await response.text().catch(() => '');
+      const clean = redactSecretTokens(errBody.replace(/[\r\n\t]+/g, ' ').trim()).slice(0, 80);
+      throw new Error(`Vekthor-1 HTTP ${response.status}${clean ? `: ${clean}` : ''}`);
+    }
+
+    reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let doneStreaming = false;
+
+      const processLine = (rawLine: string): { token: string; done: boolean } => {
+        const line = rawLine.trim();
+        if (!line || line.startsWith(':') || !line.startsWith('data:')) {
+          return { token: '', done: false };
+        }
+        const dataStr = line.slice(5).trim();
+        if (!dataStr) return { token: '', done: false };
+        if (dataStr === '[DONE]') return { token: '', done: true };
+        try {
+          const parsed = JSON.parse(dataStr) as {
+            choices?: Array<{
+              delta?: { content?: string };
+              message?: { content?: string };
+            }>;
+          };
+          const token =
+            parsed.choices?.[0]?.delta?.content ??
+            parsed.choices?.[0]?.message?.content ??
+            '';
+          return { token, done: false };
+        } catch {
+          return { token: '', done: false };
+        }
+      };
+
+      while (!doneStreaming) {
+        if (signal?.aborted) break;
+        const step = await Promise.race([reader.read(), abortPromise]);
+        if (step.done) {
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            const { token } = processLine(buffer);
+            if (token) {
+              if (!receivedFirstToken) {
+                receivedFirstToken = true;
+                clearTtft();
+              }
+              streamedAny = true;
+              yield token;
+            }
+          }
+          break;
+        }
+
+        buffer += decoder.decode(step.value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+          const { token, done } = processLine(rawLine);
+          if (done) {
+            doneStreaming = true;
+            break;
+          }
+          if (token) {
+            if (!receivedFirstToken) {
+              receivedFirstToken = true;
+              clearTtft();
+            }
+            streamedAny = true;
+            yield token;
+          }
+        }
+      }
+
+    if (!streamedAny) {
+      throw new Error('Vekthor-1 devolvió una respuesta vacía');
+    }
+  } catch (err) {
+    if (reader && (ttftTimedOut || controller.signal.aborted)) {
+      void reader.cancel().catch(() => {});
+    }
+    if (ttftTimedOut) {
+      throw new Error(`Vekthor-1 TTFT timeout (${ttftTimeoutMs}ms)`);
+    }
+    throw err;
+  } finally {
+    clearTtft();
+    cleanup();
+    if (reader) {
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore release errors
+      }
+    }
+  }
 }
 
 // ── OpenRouter (Primario para Chat rotando entre :free) ──────────────────────
@@ -1090,6 +1366,7 @@ async function distillVerifiedKnowledgeAsync(params: {
 export async function* routeAndStream(params: {
   prompt: string;
   mode?: string;
+  engine?: ChatEngine;
   history?: HistoryEntry[];
   historyPromise?: Promise<HistoryEntry[]>;
   images?: string[] | null;
@@ -1099,10 +1376,14 @@ export async function* routeAndStream(params: {
   isAuthenticated?: boolean;
   keys?: ByokKeys;
   signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+  vekthor1TtftTimeoutMs?: number;
+  providerOverrides?: Partial<Record<string, () => AsyncGenerator<string, void, unknown>>>;
 }): AsyncGenerator<RouterEvent, void, unknown> {
   const {
     prompt,
     mode = 'auto',
+    engine: rawEngine = 'auto',
     history = [],
     historyPromise,
     images = null,
@@ -1112,7 +1393,14 @@ export async function* routeAndStream(params: {
     isAuthenticated = false,
     keys,
     signal,
+    fetchImpl,
+    vekthor1TtftTimeoutMs,
+    providerOverrides,
   } = params;
+
+  const validatedEngine = validateChatEngine(rawEngine);
+  const requestedEngine: ChatEngine = validatedEngine.ok ? validatedEngine.engine : 'auto';
+  const hasVekthor1Endpoint = Boolean(resolveVekthor1EndpointUrl());
 
   const failoverLog: Array<{ from_provider: string; error: string; latency_ms: number }> = [];
   const startTime = Date.now();
@@ -1572,11 +1860,22 @@ export async function* routeAndStream(params: {
   );
 
   // Cadena dinámica:
+  // - Vekthor-1 (si se seleccionó y es texto/código sin imagen ni búsqueda web en vivo, con fallback automático a Vekthor Auto)
   // - Visión: Google AI Studio (gemini-2.5-flash -> lite) -> Groq Vision (llama-4-scout -> maverick)
   // - Búsqueda web en vivo: Google AI Studio (con Google Search grounding) -> Groq -> OpenRouter
   // - Chat directo sin búsqueda web: Groq (Llama ultra-rápido <300ms TTFT) -> Google AI Studio -> OpenRouter
   type ChainEntry = [string, () => AsyncGenerator<string, void, unknown>];
   const providerFactories: Record<string, () => AsyncGenerator<string, void, unknown>> = {
+    [VEKTHOR1_PROVIDER_NAME]: () =>
+      callVekthor1({
+        prompt,
+        history: resolvedHistory,
+        classification,
+        systemInstruction,
+        signal,
+        ttftTimeoutMs: vekthor1TtftTimeoutMs,
+        fetchImpl,
+      }),
     'Google AI Studio': () =>
       callGemini({
         prompt,
@@ -1611,7 +1910,20 @@ export async function* routeAndStream(params: {
       }),
   };
 
-  const providerOrder = getProviderChainOrder(hasImages, classification.requiresLiveSearch);
+  if (providerOverrides) {
+    for (const [name, factory] of Object.entries(providerOverrides)) {
+      if (factory) {
+        providerFactories[name] = factory;
+      }
+    }
+  }
+
+  const providerOrder = getProviderChainOrder(
+    hasImages,
+    classification.requiresLiveSearch,
+    requestedEngine,
+    hasVekthor1Endpoint
+  );
   const chain: ChainEntry[] = providerOrder
     .filter((name) => Boolean(providerFactories[name]))
     .map((name) => [name, providerFactories[name]]);
@@ -1694,11 +2006,8 @@ export async function* routeAndStream(params: {
       retry_seconds: hasImages ? 15 : 60,
     };
   } else {
-    let failoverNote = '';
-    if (failoverLog.length > 0) {
-      const lastFail = failoverLog[failoverLog.length - 1];
-      failoverNote = `\n\n> ↳ *Conmutado automáticamente a ${activeProvider} por incidencia en ${lastFail.from_provider}.*`;
-    }
+    // Fallback transparente entre motores internos sin exponer nombres de proveedores externos en la UI
+    const failoverNote = '';
 
     yield {
       type: 'done',
