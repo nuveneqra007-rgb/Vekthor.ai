@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 360" width="1120" height="360" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1120" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#09090B"/>
+      <stop offset="100%" stop-color="#0D0D12"/>
+    </linearGradient>
+    <linearGradient id="violetLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3F3F46"/>
+      <stop offset="50%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#3F3F46"/>
+    </linearGradient>
+    <linearGradient id="emeraldLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3F3F46"/>
+      <stop offset="50%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#3F3F46"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1119" height="359" rx="14" fill="url(#bg)" stroke="#23232A"/>
+
+  <!-- Subtle header bar inside diagram -->
+  <text x="32" y="34" fill="#71717A" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" letter-spacing="1.4">ARQUITECTURA DE FLUJO EN TIEMPO REAL</text>
+  <text x="1088" y="34" text-anchor="end" fill="#52525B" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">POST /api/chat · /api/transcribe</text>
+  <line x1="32" y1="48" x2="1088" y2="48" stroke="#1E1E24" stroke-width="1"/>
+
+  <!-- Connectors: Input -> Shield -->
+  <path d="M 206 184 L 258 184" stroke="#3F3F46" stroke-width="1.5"/>
+  <circle cx="232" cy="184" r="2.5" fill="#A1A1AA"/>
+
+  <!-- Connectors: Shield -> 3 Parallel Lanes -->
+  <path d="M 454 184 C 492 184, 492 98, 532 98" stroke="url(#violetLine)" stroke-width="1.5"/>
+  <path d="M 454 184 L 532 184" stroke="#52525B" stroke-width="1.5"/>
+  <path d="M 454 184 C 492 184, 492 270, 532 270" stroke="url(#emeraldLine)" stroke-width="1.5"/>
+
+  <!-- Connectors: 3 Parallel Lanes -> Output -->
+  <path d="M 812 98 C 852 98, 852 184, 888 184" stroke="url(#violetLine)" stroke-width="1.5"/>
+  <path d="M 812 184 L 888 184" stroke="#52525B" stroke-width="1.5"/>
+  <path d="M 812 270 C 852 270, 852 184, 888 184" stroke="url(#emeraldLine)" stroke-width="1.5"/>
+
+  <!-- Node 1: Entrada Multimodal -->
+  <rect x="32" y="130" width="174" height="108" rx="10" fill="#111114" stroke="#27272E"/>
+  <text x="48" y="156" fill="#71717A" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" letter-spacing="1.2">01 · ENTRADA</text>
+  <text x="48" y="182" fill="#F4F4F5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="600">Cliente Web</text>
+  <text x="48" y="204" fill="#A1A1AA" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12">Texto · Imagen (5 MB)</text>
+  <text x="48" y="222" fill="#A1A1AA" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12">Nota de voz (4 MB)</text>
+
+  <!-- Node 2: AppSec Edge & Router -->
+  <rect x="258" y="120" width="196" height="128" rx="10" fill="#141418" stroke="#34343E"/>
+  <circle cx="276" cy="144" r="3.5" fill="#34D399"/>
+  <text x="288" y="148" fill="#A1A1AA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" letter-spacing="1.2">02 · BLINDAJE</text>
+  <text x="274" y="176" fill="#F4F4F5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="600">Express 5 Router</text>
+  <text x="274" y="198" fill="#A1A1AA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">Allowlist: auto|vekthor-1</text>
+  <text x="274" y="216" fill="#A1A1AA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">Anti-SSRF · Rate Limit</text>
+  <text x="274" y="234" fill="#A1A1AA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">CSP · SRI SHA-384 · HSTS</text>
+
+  <!-- Lane 1: Vekthor-1 v1.2 (Primary highlighted violet thread) -->
+  <rect x="532" y="64" width="280" height="68" rx="10" fill="#14121D" stroke="#A78BFA" stroke-opacity="0.55"/>
+  <circle cx="550" cy="88" r="3.5" fill="#A78BFA"/>
+  <text x="562" y="92" fill="#E9D5FF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="600">Vekthor-1 v1.2 (QLoRA)</text>
+  <text x="550" y="114" fill="#A1A1AA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">r=32 · 150 ej. · HF GGUF · TTFT 8s</text>
+
+  <!-- Lane 2: Vekthor Auto -->
+  <rect x="532" y="150" width="280" height="68" rx="10" fill="#111114" stroke="#27272E"/>
+  <circle cx="550" cy="174" r="3.5" fill="#F4F4F5"/>
+  <text x="562" y="178" fill="#F4F4F5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="600">Vekthor Auto</text>
+  <text x="550" y="200" fill="#A1A1AA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">Chat instantáneo · Visión · Web live</text>
+
+  <!-- Lane 3: Memoria RAG Turso -->
+  <rect x="532" y="236" width="280" height="68" rx="10" fill="#111114" stroke="#27272E"/>
+  <circle cx="550" cy="260" r="3.5" fill="#34D399"/>
+  <text x="562" y="264" fill="#F4F4F5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="600">Memoria RAG · Turso libSQL</text>
+  <text x="550" y="286" fill="#A1A1AA" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">FTS5 + Vectores · Cap 350ms · Cron CI</text>
+
+  <!-- Node 4: Salida SSE Enmascarada -->
+  <rect x="888" y="128" width="200" height="112" rx="10" fill="#111114" stroke="#27272E"/>
+  <text x="904" y="154" fill="#71717A" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" letter-spacing="1.2">03 · RESPUESTA</text>
+  <text x="904" y="180" fill="#F4F4F5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="15" font-weight="600">SSE Enmascarado</text>
+  <text x="904" y="202" fill="#A1A1AA" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12">DOMPurify · Badge limpio</text>
+  <text x="904" y="222" fill="#34D399" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">0 proveedores expuestos</text>
+
+  <!-- Footer bar -->
+  <line x1="32" y1="322" x2="1088" y2="322" stroke="#1E1E24" stroke-width="1"/>
+  <text x="32" y="344" fill="#71717A" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">CI AUTOMATION: tsc --noEmit · 33/33 tests críticos · validate_dataset.py · purga semanal Turso</text>
+</svg>
