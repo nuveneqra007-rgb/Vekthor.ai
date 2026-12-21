@@ -1,116 +1,129 @@
-# ✦ Vekthor AI — Asistente de Inteligencia Artificial Multi-Proveedor & RAG Adaptativo
+<div align="center">
 
-> **Asistente web de inteligencia artificial resiliente con enrutamiento multi-proveedor en tiempo real, memoria semántica RAG interna en Turso (libSQL), análisis multimodal de imágenes y despliegue serverless sin espera en Vercel.**
+<a href="https://vekthor.devs.surf/" target="_blank">
+  <img src="docs/vekthor-readme-banner.png" width="100%" alt="Vekthor AI — Asistente Multimodal, Memoria RAG y Modelo Propio Vekthor-1" />
+</a>
 
-[![Demo en Vivo](https://img.shields.io/badge/Live%20Demo-Vercel-000000?style=flat&logo=vercel&logoColor=white)](https://vekthorai.vercel.app/)
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.0-339933.svg?style=flat&logo=node.js&logoColor=white)](https://nodejs.org)
-[![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6.svg?style=flat&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
-[![Express](https://img.shields.io/badge/Express-5.3-000000.svg?style=flat&logo=express&logoColor=white)](https://expressjs.com)
-[![Turso](https://img.shields.io/badge/Database-Turso%20libSQL-4FF8D2.svg?style=flat&logo=turso&logoColor=black)](https://turso.tech)
-[![Google Gemini](https://img.shields.io/badge/Gemini-Vision%20%26%20Chat-4285F4.svg?style=flat&logo=googlegemini&logoColor=white)](https://ai.google.dev)
-[![Groq](https://img.shields.io/badge/Groq-Fast%20Inference-F55036.svg?style=flat)](https://groq.com)
-[![OpenRouter](https://img.shields.io/badge/OpenRouter-Multi--Model-6366F1.svg?style=flat)](https://openrouter.ai)
+<br/>
 
----
+<p align="center">
+  <a href="https://vekthor.devs.surf/" target="_blank">
+    <img src="https://img.shields.io/badge/ABRIR_EN_VIVO-vekthor.devs.surf-7C3AED?style=for-the-badge&labelColor=0B0D17" alt="Vekthor AI Live"/>
+  </a>
+  &nbsp;
+  <a href="https://huggingface.co/alexanderlopez768/vekthor-1-3b" target="_blank">
+    <img src="https://img.shields.io/badge/MODELO_PROPIO-Vekthor--1_v1.2-F59E0B?style=for-the-badge&labelColor=0B0D17&logo=huggingface&logoColor=F59E0B" alt="Vekthor-1 Hugging Face"/>
+  </a>
+  &nbsp;
+  <a href="https://huggingface.co/alexanderlopez768/vekthor-1-3b-Q4_K_M-GGUF" target="_blank">
+    <img src="https://img.shields.io/badge/GGUF_Q4__K__M-LISTO_PARA_GPU/CPU-38BDF8?style=for-the-badge&labelColor=0B0D17" alt="Vekthor-1 GGUF"/>
+  </a>
+  &nbsp;
+  <a href="https://github.com/nuveneqra007-rgb/Vekthor.ai/actions/workflows/vekthor-ci-automation.yml" target="_blank">
+    <img src="https://img.shields.io/badge/TESTS_CRÍTICOS-33/33_PASS-10B981?style=for-the-badge&labelColor=0B0D17&logo=githubactions&logoColor=10B981" alt="CI Tests"/>
+  </a>
+</p>
 
-## 🎯 Descripción del Proyecto
+<p align="center">
+  <strong>Asistente de IA multimodal en español con respuestas instantáneas por SSE, notas de voz, visión de imágenes, memoria RAG adaptativa en Turso y motor propio <code>Vekthor-1</code> entrenado con QLoRA en GPU NVIDIA.</strong>
+</p>
 
-**Vekthor AI** es una plataforma web Full-Stack construida con principios de ingeniería de producción para resolver los retos clave de las aplicaciones LLM modernas: **disponibilidad ante límites de cuota (`429`/`503`)**, **verificación web contra alucinaciones** y **una experiencia visual minimalista orientada al usuario final**.
-
-En lugar de depender de un único proveedor, Vekthor AI opera como un **enrutador inteligente** que:
-- Entrega respuestas en tiempo real mediante **Server-Sent Events (SSE)** con conmutación automática (*failover*) transparente entre **Gemini**, **Groq** y **OpenRouter**.
-- Aplica un sistema **100% interno de memoria evolutiva (RAG)** respaldado por embeddings vectoriales (`768d`), búsqueda léxica `FTS5` en Turso, verificación web en vivo y un juez LLM secundario.
-- Soporta **análisis multimodal de imágenes** (hasta 5 MB en Base64) con reintentos exponenciales y fallback dedicado.
-- Ofrece una interfaz **Vórtice Vekthor** (órbita elíptica contra-rotatoria que reacciona al escribir), **rail lateral colapsable de `56px`** y conversación **Editorial Flotante** sin paneles técnicos expuestos.
-
-🌐 **Instancia en vivo:** [https://vekthorai.vercel.app/](https://vekthorai.vercel.app/)
-
----
-
-## 🏗️ Arquitectura del Sistema
-
-```text
-┌────────────────────────────────────────────────────────────────────────────┐
-│            FRONTEND SPA (Vórtice Vekthor · Editorial Flotante)             │
-│  Canvas 60fps · Rail Colapsable 56px · Marked + DOMPurify + Highlight.js   │
-└───────────────────────────────┬────────────────────────────────────────────┘
-                                │ HTTPS + HttpOnly Cookie vekthor_sid (HMAC)
-                                ▼
-┌────────────────────────────────────────────────────────────────────────────┐
-│              EXPRESS 5 SERVERLESS API (api/index.ts · server.ts)           │
-│      CORS Whitelist · Rate Limiting · Payload Guard · CSP / HSTS           │
-└───────────────────────────────┬────────────────────────────────────────────┘
-                                │
-        ┌───────────────────────┴────────────────────────┐
-        │                                                │
-        ▼                                                ▼
-┌───────────────────────────────┐        ┌───────────────────────────────────┐
-│   INTERNAL RAG & VERIFICATION │        │     MULTI-PROVIDER ROUTER         │
-│   (src/critical, search,      │        │         (src/router.ts)           │
-│    judge, embeddings)         │        │                                   │
-│                               │        │  [Texto / Código]                 │
-│ 1. Detección de correcciones  │        │   OpenRouter                      │
-│ 2. Vector 768d + FTS5 Prefilt │───────►│     └─► Google Gemini             │
-│ 3. Búsqueda Web en vivo       │        │           └─► Groq                │
-│ 4. Pre-Triage + LLM Judge     │        │                                   │
-│ 5. Destilación asíncrona      │        │  [Visión Multimodal]              │
-└───────────────┬───────────────┘        │   Gemini Flash (retries + fallback)│
-                │                        └───────────────┬───────────────────┘
-                └───────────────────────┬────────────────┘
-                                        ▼
-┌────────────────────────────────────────────────────────────────────────────┐
-│                      TURSO CLOUD (libSQL / SQLite Edge)                    │
-│  chat_sessions · chat_messages · knowledge_entries · knowledge_fts (FTS5)  │
-└────────────────────────────────────────────────────────────────────────────┘
-```
-
-### Aspectos Clave de Ingeniería
-- **Persistencia en la nube sin *cold sleep*:** Desplegado en **Vercel** (`framework: null`, estáticos en `public/` + serverless en `api/index.ts`) conectado a **Turso (`@libsql/client`)** para historial aislado por usuario (`vekthor_sid` firmado con HMAC-SHA256) y memoria RAG persistente.
-- **Seguridad desde el diseño:** Claves de proveedores exclusivamente en variables de entorno del servidor, sanitización XSS *fail-closed* con `DOMPurify`, defensa contra *prompt injection* en fuentes web (`<untrusted_source>`), rate limiting y cabeceras estrictas CSP/HSTS.
-- **Pruebas automatizadas:** Suite determinista con `node:test` + `tsx` (`20/20` tests cubriendo capa crítica, deduplicación semántica, FTS5, Turso y cadena de fallback multimodal).
+</div>
 
 ---
 
-## 🛠️ Stack Tecnológico
+## Arquitectura de Dos Motores
 
-| Capa | Tecnología | Propósito |
-|---|---|---|
-| **Runtime** | Node.js `>= 22.0` (ESM nativo) | Ejecución serverless y local de baja latencia |
-| **Backend** | Express `5.3` + TypeScript `7.0` | API REST, SSE Streaming, cookies HMAC y rate limiting |
-| **Base de Datos** | Turso (`@libsql/client`) | Persistencia distribuida, sesiones, caché y FTS5 |
-| **Proveedores IA** | `@google/genai`, `groq-sdk`, OpenRouter | Inferencia multi-modelo, embeddings `768d` y visión |
-| **Frontend** | HTML5 · CSS3 · ES2022 · Canvas 2D | Interfaz ligera sin overhead de bundler |
-| **Markdown & Código** | `marked` + `DOMPurify` + `Highlight.js` | Renderizado seguro y resaltado de sintaxis |
-| **Despliegue** | Vercel | Hosting global instantáneo (`0s` de espera) |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>✦ Vekthor-1 (v1.2 — Modelo Propio)</h3>
+      <p>Modelo de lenguaje entrenado y ajustado con <strong>QLoRA</strong> (<code>r=32</code>, <code>lora_alpha=64</code>, 5 épocas) sobre <strong>150 conversaciones curadas en español</strong> enfocadas en identidad propia, desarrollo Full-Stack, AppSec senior y defensa firme contra <em>prompt injection</em>.</p>
+      <ul>
+        <li><strong>Pesos 16-bit:</strong> <a href="https://huggingface.co/alexanderlopez768/vekthor-1-3b"><code>alexanderlopez768/vekthor-1-3b</code></a></li>
+        <li><strong>Cuantizado GGUF:</strong> <a href="https://huggingface.co/alexanderlopez768/vekthor-1-3b-Q4_K_M-GGUF"><code>vekthor-1-3b-Q4_K_M-GGUF</code></a></li>
+        <li><strong>Streaming SSE nativo</strong> vía API OpenAI-compatible (<code>/v1/chat/completions</code>) y servidor 1-clic en Colab T4 + Cloudflare Tunnel.</li>
+        <li><strong>Fallback transparente:</strong> si el nodo de inferencia está apagado o la consulta requiere imagen o búsqueda web en vivo, deriva automáticamente a <code>Vekthor Auto</code> sin interrumpir el chat.</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>⚡ Vekthor Auto (Orquestador Inteligente)</h3>
+      <p>Motor principal por defecto diseñado para latencia mínima, verificación con fuentes y soporte multimodal completo con <strong>cero exposición de proveedores externos</strong> en la UI ni en el stream SSE.</p>
+      <ul>
+        <li><strong>Chat instantáneo:</strong> streaming SSE con TTFT sub-segundo y caché semántica.</li>
+        <li><strong>Notas de voz:</strong> grabación desde el navegador + transcripción en <code>POST /api/transcribe</code> con validación estricta de MIME de audio, Base64 y tope de 4 MB.</li>
+        <li><strong>Visión multimodal:</strong> análisis de imágenes adjuntas con cadena de respaldo automática.</li>
+        <li><strong>Memoria RAG adaptativa:</strong> índice híbrido vectorial + FTS5 en <strong>Turso (libSQL)</strong> con acotamiento de 350 ms para no bloquear el primer token.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 🚀 Ejecución Local
+## Stack Tecnológico
+
+<div align="center">
+
+<p align="center">
+  <img src="https://img.shields.io/badge/TypeScript-0B0D17?style=for-the-badge&logo=typescript&logoColor=3178C6" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Node.js_22-0B0D17?style=for-the-badge&logo=nodedotjs&logoColor=5FA04E" alt="Node.js 22" />
+  <img src="https://img.shields.io/badge/Express_5-0B0D17?style=for-the-badge&logo=express&logoColor=FFFFFF" alt="Express 5" />
+  <img src="https://img.shields.io/badge/Turso_libSQL-0B0D17?style=for-the-badge&logo=turso&logoColor=4FF8D2" alt="Turso libSQL" />
+  <img src="https://img.shields.io/badge/Python_QLoRA-0B0D17?style=for-the-badge&logo=python&logoColor=3776AB" alt="Python QLoRA" />
+  <img src="https://img.shields.io/badge/Hugging_Face-0B0D17?style=for-the-badge&logo=huggingface&logoColor=F59E0B" alt="Hugging Face" />
+  <img src="https://img.shields.io/badge/GitHub_Actions-0B0D17?style=for-the-badge&logo=githubactions&logoColor=2088FF" alt="GitHub Actions" />
+  <img src="https://img.shields.io/badge/Vercel-0B0D17?style=for-the-badge&logo=vercel&logoColor=FFFFFF" alt="Vercel" />
+</p>
+
+</div>
+
+---
+
+## Seguridad y Hardening (Grade A+)
+
+Desplegado en **`vekthor.devs.surf`** y auditado en producción con cabeceras estrictas en [`vercel.json`](vercel.json) y blindaje en servidor en [`server.ts`](server.ts) y [`src/router.ts`](src/router.ts):
+
+| Capa | Protección verificada en producción |
+| :--- | :--- |
+| **Cabeceras HTTP** | `Content-Security-Policy` estricto (`object-src 'none'`, `frame-ancestors 'none'`, `upgrade-insecure-requests`), `Strict-Transport-Security` (`max-age=63072000; includeSubDomains; preload`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `COOP/CORP: same-origin` y `Permissions-Policy: microphone=(self)`. |
+| **Integridad (SRI) & XSS** | Hashes `integrity="sha384-..."` + `crossorigin="anonymous"` en todos los assets CDN (`DOMPurify`, `marked`, `highlight.js`). Todo Markdown pasa por `DOMPurify.sanitize` antes del DOM. |
+| **Anti-SSRF & Allowlists** | Validación estricta de `engine` (`'auto' \| 'vekthor-1'`), bloqueo de IPs privadas/loopback/metadata (`isSafePublicUrl`) y lectura de `VEKTHOR1_API_URL` exclusivamente desde variables de entorno del servidor. |
+| **Rate Limiting & Secretos** | Límite global (`120 req/min` por IP) y en `/api/chat` + `/api/transcribe` (`20 req/min` por IP/usuario). Cero API keys en el cliente y enmascaramiento total de proveedores en eventos SSE públicos. |
+| **Automatización CI/CD** | [`vekthor-ci-automation.yml`](.github/workflows/vekthor-ci-automation.yml) ejecuta `tsc --noEmit`, **33/33 tests críticos**, `ml/validate_dataset.py` y la purga semanal del RAG en Turso (`npm run db:maintain`). |
+
+---
+
+## Pipeline de Entrenamiento e Inferencia (`ml/`)
+
+| Archivo | Propósito |
+| :--- | :--- |
+| [`ml/dataset/vekthor1_train.jsonl`](ml/dataset/vekthor1_train.jsonl) | Dataset curado `v1.2` con **150 conversaciones ChatML** validadas (identidad, AppSec, anti-injection, ingeniería Full-Stack). |
+| [`ml/validate_dataset.py`](ml/validate_dataset.py) | Validador automático ejecutado en cada push por GitHub Actions (estructura, duplicados, roles). |
+| [`ml/train_vekthor1_colab.ipynb`](ml/train_vekthor1_colab.ipynb) | Notebook 1-clic en Google Colab (GPU T4/L4 + Unsloth QLoRA `r=32`) con 5 pruebas automáticas y publicación a Hugging Face (16-bit + GGUF `Q4_K_M`). |
+| [`ml/serve_vekthor1_colab.ipynb`](ml/serve_vekthor1_colab.ipynb) | Servidor 1-clic en Colab T4 con Ollama + `Modelfile` nativo + Cloudflare Tunnel (`trycloudflare.com`) listo para conectar a `VEKTHOR1_API_URL`. |
+
+---
+
+## Desarrollo Local
 
 ```bash
-git clone https://github.com/nuveneqra007-rgb/Vekthor.ai.git
-cd Vekthor.ai
 npm install
-cp .env.example .env
+cp .env.example .env      # Configura tus claves en servidor (nunca las subas a Git)
+npm run dev               # Servidor local en http://localhost:3000
 ```
 
-Variables de entorno principales (`.env` o Vercel Environment Variables):
-- `TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN` *(opcional en local; usa `:memory:` si se omiten)*
-- `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`
-- `SESSION_SECRET` *(recomendada para firmar `vekthor_sid`)*
+### Comandos útiles
 
 ```bash
-# Tests unitarios (20 tests)
-npm run test:critical
-
-# Build de producción y arranque local
-npm run build
-npm start
+npm run lint                       # Verificación estricta de TypeScript (tsc --noEmit)
+npm run test:critical              # Suite crítica (33 tests: router, SSE, seguridad, RAG)
+npm run db:maintain                # Limpieza de entradas RAG vencidas en Turso
+python3 ml/validate_dataset.py     # Valida el dataset QLoRA de Vekthor-1
 ```
 
 ---
 
-## 👨‍💻 Autor
-
-Desarrollado por **Alexander López** ([@nuveneqra007-rgb](https://github.com/nuveneqra007-rgb))  
-*Full-Stack Software Engineer · República Dominicana* 🇩🇴
+<div align="center">
+  <sub>Diseñado, entrenado y blindado por <strong>Alexander López</strong> · Santo Domingo, República Dominicana · <a href="https://alexanderlopez.devs.surf">alexanderlopez.devs.surf</a></sub>
+</div>
