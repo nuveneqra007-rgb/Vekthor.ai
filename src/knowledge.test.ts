@@ -8,18 +8,25 @@ import { ThinkingLevel } from '@google/genai';
 import { SEARCH_TIMEOUTS_MS } from './search.ts';
 import {
   buildGroqRequestOptions,
+  DEFAULT_VISION_PROMPT,
   executeGeminiModelChain,
   GEMINI_TOTAL_STREAM_TIMEOUT_MS,
   getGeminiCandidateModels,
   getProviderChainOrder,
   getRetryBackoffDelayMs,
   getVisionCandidateModels,
+  INVALID_IMAGE_ERROR_MESSAGE,
+  normalizeVisionPrompt,
+  OPENROUTER_VISION_MODELS,
+  parseDataUrl,
   RAG_LOOKUP_TIMEOUT_MS,
   resolveGroqCandidateModels,
+  resolveOpenRouterVisionModels,
   resolveThinkingLevel,
   shouldRunInlineJudge,
   shouldRunSecondSearchPass,
   TTFT_TIMEOUT_MS,
+  VISION_TTFT_TIMEOUT_MS,
   withTimeoutFallback,
 } from './router.ts';
 
@@ -363,10 +370,10 @@ test('system prompt enforces natural-language tone & persona adaptability', () =
   assert.match(sysPrompt, /Si el usuario pidió un tono, estilo o personaje específico, mantenlo/i);
 });
 
-test('provider routing uses Groq-first for instant chat, Google-first for live search, and dual Gemini+Groq fallback for vision', () => {
+test('provider routing uses Groq-first for instant chat, Google-first for live search, and 3-tier Gemini+Groq+OpenRouter fallback for vision', () => {
   assert.deepEqual(getProviderChainOrder(false, false), ['Groq', 'Google AI Studio', 'OpenRouter']);
   assert.deepEqual(getProviderChainOrder(false, true), ['Google AI Studio', 'Groq', 'OpenRouter']);
-  assert.deepEqual(getProviderChainOrder(true), ['Google AI Studio', 'Groq']);
+  assert.deepEqual(getProviderChainOrder(true), ['Google AI Studio', 'Groq', 'OpenRouter']);
 
   assert.deepEqual(getVisionCandidateModels(), ['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
   assert.deepEqual(
@@ -471,34 +478,35 @@ test('executeGeminiModelChain retries twice with 1s/2s backoff before throwing w
   assert.deepEqual(sleepDelays, [1000, 2000, 1000, 2000]);
 });
 
-test('routeAndStream attempts Google AI Studio then Groq Vision fallback and never routes images to OpenRouter', async () => {
+test('routeAndStream attempts Google AI Studio, Groq Vision, then OpenRouter Vision fallback for images', async () => {
   const { routeAndStream } = await import('./router.ts');
   const prevGemini = process.env.GEMINI_API_KEY;
   const prevGroq = process.env.GROQ_API_KEY;
+  const prevOpenRouter = process.env.OPENROUTER_API_KEY;
   delete process.env.GEMINI_API_KEY;
   delete process.env.GROQ_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
   try {
     const events = [];
     for await (const ev of routeAndStream({
       prompt: 'Analiza esta imagen',
       images: ['data:image/png;base64,iVBORw0KGgo='],
-      keys: {
-        openrouterKey: 'sk-or-test_ignored',
-      },
     })) {
       events.push(ev);
     }
     const providersAttempted = events
       .filter((e) => e.type === 'connecting')
       .map((e) => e.provider);
-    assert.deepEqual(providersAttempted, ['Google AI Studio', 'Groq']);
-    const failover = events.find((e) => e.type === 'failover');
-    assert.ok(failover);
-    assert.equal(failover.from_provider, 'Google AI Studio');
-    assert.equal(failover.to_provider, 'Groq');
+    assert.deepEqual(providersAttempted, ['Google AI Studio', 'Groq', 'OpenRouter']);
+    const failovers = events.filter((e) => e.type === 'failover');
+    assert.equal(failovers.length, 2);
+    assert.equal(failovers[0].from_provider, 'Google AI Studio');
+    assert.equal(failovers[0].to_provider, 'Groq');
+    assert.equal(failovers[1].from_provider, 'Groq');
+    assert.equal(failovers[1].to_provider, 'OpenRouter');
     const errEv = events.find((e) => e.type === 'error');
     assert.ok(errEv);
-    assert.match(errEv.message || '', /GEMINI_API_KEY o GROQ_API_KEY no configuradas/i);
+    assert.match(errEv.message || '', /GEMINI_API_KEY, GROQ_API_KEY o OPENROUTER_API_KEY no configuradas/i);
   } finally {
     if (prevGemini !== undefined) {
       process.env.GEMINI_API_KEY = prevGemini;
@@ -506,6 +514,105 @@ test('routeAndStream attempts Google AI Studio then Groq Vision fallback and nev
     if (prevGroq !== undefined) {
       process.env.GROQ_API_KEY = prevGroq;
     }
+    if (prevOpenRouter !== undefined) {
+      process.env.OPENROUTER_API_KEY = prevOpenRouter;
+    }
+  }
+});
+
+test('vision hardening: 12s TTFT timeout, parseDataUrl image/jpg normalization, strict invalid-image rejection, and OpenRouter vision models', async () => {
+  const { routeAndStream } = await import('./router.ts');
+
+  // 1. Dedicated Vision TTFT timeout vs fast text TTFT timeout
+  assert.equal(VISION_TTFT_TIMEOUT_MS, 12000);
+  assert.equal(TTFT_TIMEOUT_MS, 3000);
+
+  // 2. parseDataUrl normalizes image/jpg -> image/jpeg and strips base64 whitespace/newlines
+  const normalizedJpg = parseDataUrl('data:image/jpg;base64,iVBORw0K\nGgoA\r\nAAANSUhEUg==');
+  assert.ok(normalizedJpg);
+  assert.equal(normalizedJpg.mimeType, 'image/jpeg');
+  assert.equal(normalizedJpg.data, 'iVBORw0KGgoAAAANSUhEUg==');
+  assert.equal(normalizedJpg.normalizedUrl, 'data:image/jpeg;base64,iVBORw0KGgoAAAANSUhEUg==');
+
+  // Rejects corrupt or non-image data URLs
+  assert.equal(parseDataUrl('not-a-data-url'), null);
+  assert.equal(parseDataUrl('data:text/html;base64,PHNjcmlwdD4='), null);
+  assert.equal(parseDataUrl('data:image/png;base64,***corrupt***'), null);
+  assert.equal(parseDataUrl('data:image/png;base64,abc'), null);
+
+  // Default Spanish vision prompt for empty/minimal prompt with image
+  assert.equal(normalizeVisionPrompt('', true), DEFAULT_VISION_PROMPT);
+  assert.equal(normalizeVisionPrompt('?', true), DEFAULT_VISION_PROMPT);
+  assert.equal(normalizeVisionPrompt('¿Qué código aparece aquí?', true), '¿Qué código aparece aquí?');
+
+  // OpenRouter vision models only include multimodal models (never text-only openrouter/free)
+  const visionModels = resolveOpenRouterVisionModels([
+    'openrouter/free',
+    'meta-llama/llama-3.1-8b-instruct:free',
+    'qwen/qwen2.5-vl-32b-instruct:free',
+  ]);
+  for (const requiredModel of OPENROUTER_VISION_MODELS) {
+    assert.ok(visionModels.includes(requiredModel), `Missing vision model ${requiredModel}`);
+  }
+  assert.ok(visionModels.includes('qwen/qwen2.5-vl-32b-instruct:free'));
+  assert.equal(visionModels.includes('openrouter/free'), false);
+  assert.equal(visionModels.includes('meta-llama/llama-3.1-8b-instruct:free'), false);
+
+  // 3. Invalid images fail fast with clear error and NEVER invoke a provider silently without an image
+  let providerInvoked = false;
+  const invalidImgEvents = [];
+  for await (const ev of routeAndStream({
+    prompt: 'Describe esta foto',
+    images: ['data:image/png;base64,***corrupt_payload***'],
+    maskPublicEvents: true,
+    providerOverrides: {
+      'Google AI Studio': async function* () {
+        providerInvoked = true;
+        yield 'No debería ejecutarse';
+      },
+      Groq: async function* () {
+        providerInvoked = true;
+        yield 'No debería ejecutarse';
+      },
+      OpenRouter: async function* () {
+        providerInvoked = true;
+        yield 'No debería ejecutarse';
+      },
+    },
+  })) {
+    invalidImgEvents.push(ev);
+  }
+  assert.equal(providerInvoked, false);
+  const invalidErr = invalidImgEvents.find((e) => e.type === 'error');
+  assert.ok(invalidErr);
+  assert.equal(invalidErr?.message, INVALID_IMAGE_ERROR_MESSAGE);
+
+  // 4. OpenRouter acts as 3rd multimodal fallback and SSE masking strips third-party names
+  const fallbackEvents = [];
+  for await (const ev of routeAndStream({
+    prompt: '',
+    images: ['data:image/jpg;base64,iVBORw0K\nGgoAAAANSUhEUg=='],
+    maskPublicEvents: true,
+    providerOverrides: {
+      'Google AI Studio': async function* () {
+        throw new Error('503 Service Unavailable');
+      },
+      Groq: async function* () {
+        throw new Error('429 rate limit');
+      },
+      OpenRouter: async function* () {
+        yield 'Veo una captura de código TypeScript.';
+      },
+    },
+  })) {
+    fallbackEvents.push(ev);
+  }
+  const doneEv = fallbackEvents.find((e) => e.type === 'done');
+  assert.ok(doneEv);
+  assert.equal(doneEv?.provider, 'Vekthor Auto');
+  assert.equal(doneEv?.full_text, 'Veo una captura de código TypeScript.');
+  for (const ev of fallbackEvents) {
+    assert.equal(/\b(google\s+ai\s+studio|gemini|groq|openrouter|llama|qwen)\b/i.test(JSON.stringify(ev)), false);
   }
 });
 

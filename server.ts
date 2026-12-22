@@ -15,7 +15,9 @@ import {
   isValidId,
 } from './src/memory.ts';
 import {
+  DEFAULT_VISION_PROMPT,
   maskPublicProviderName,
+  parseDataUrl,
   RAG_LOOKUP_TIMEOUT_MS,
   routeAndStream,
   sanitizePublicSseEvent,
@@ -135,7 +137,6 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
 // ── Signed HttpOnly Session Cookie (Anti-IDOR) ───────────────────────────────
 const SESSION_COOKIE_NAME = 'vekthor_sid';
 const USER_ID_REGEX = /^usr_[a-f0-9]{16,32}$/;
-const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const MAX_IMAGE_BASE64_LENGTH = 7_200_000; // ~5 MB binario por imagen en Base64
 
 export function resolveSessionSecret(
@@ -460,23 +461,23 @@ apiRouter.post('/chat', async (req, res) => {
     }
     const validatedImages: string[] = [];
     for (const item of body.images) {
-      if (
-        typeof item !== 'string' ||
-        item.length > MAX_IMAGE_BASE64_LENGTH ||
-        !SAFE_IMAGE_DATA_URL.test(item)
-      ) {
+      const parsedImage =
+        typeof item === 'string' && item.length <= MAX_IMAGE_BASE64_LENGTH
+          ? parseDataUrl(item)
+          : null;
+      if (!parsedImage) {
         res.status(400).json({
-          detail: 'Formato de imagen inválido o demasiado grande. Solo PNG, JPEG, WEBP o GIF (máx. 5 MB).',
+          detail: 'Imagen adjunta inválida o corrupta. Adjunta una imagen PNG, JPEG o WEBP válida (máx. 5 MB).',
         });
         return;
       }
-      validatedImages.push(item);
+      validatedImages.push(parsedImage.normalizedUrl);
     }
     images = validatedImages;
   }
 
-  if (!userMsg && images && images.length > 0) {
-    userMsg = 'Analiza detalladamente esta imagen adjunta.';
+  if ((!userMsg || userMsg.length < 2) && images && images.length > 0) {
+    userMsg = DEFAULT_VISION_PROMPT;
   }
 
   if (userMsg.length < 1 || userMsg.length > 4000) {

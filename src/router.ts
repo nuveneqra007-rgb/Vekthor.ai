@@ -85,7 +85,19 @@ interface CachedWebPackage {
   judgeVerdict: JudgeVerdict | null;
 }
 
-const SAFE_IMAGE_DATA_URL = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
+const SAFE_IMAGE_DATA_URL = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([\s\S]+)$/i;
+const STRICT_BASE64_BODY = /^[A-Za-z0-9+/]+={0,2}$/;
+
+export const INVALID_IMAGE_ERROR_MESSAGE =
+  'Imagen adjunta inválida o corrupta. Adjunta una imagen PNG, JPEG o WEBP válida.';
+export const DEFAULT_VISION_PROMPT =
+  'Analiza detalladamente esta imagen: describe qué ves, transcribe cualquier texto o código visible y explica su contenido.';
+
+export const OPENROUTER_VISION_MODELS = [
+  'google/gemma-3-27b-it:free',
+  'qwen/qwen2.5-vl-72b-instruct:free',
+  'meta-llama/llama-4-scout:free',
+] as const;
 
 const DEPRECATED_OR_EXCLUDED_GEMINI_MODELS = new Set([
   'gemini-1.5-flash',
@@ -102,10 +114,74 @@ const DEPRECATED_OR_EXCLUDED_GEMINI_MODELS = new Set([
   'gemini-4-argon',
 ]);
 
-function parseDataUrl(dataUrl: string): { mimeType: string; data: string } | null {
-  const match = dataUrl.match(SAFE_IMAGE_DATA_URL);
+export interface ParsedImageDataUrl {
+  mimeType: string;
+  data: string;
+  normalizedUrl: string;
+}
+
+export function parseDataUrl(dataUrl: string): ParsedImageDataUrl | null {
+  if (typeof dataUrl !== 'string') return null;
+  const trimmed = dataUrl.trim();
+  const match = trimmed.match(SAFE_IMAGE_DATA_URL);
   if (!match) return null;
-  return { mimeType: match[1], data: match[2] };
+
+  const rawMime = match[1].toLowerCase();
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  const cleanData = match[2].replace(/\s+/g, '');
+
+  if (cleanData.length < 8 || cleanData.length % 4 === 1 || !STRICT_BASE64_BODY.test(cleanData)) {
+    return null;
+  }
+
+  return {
+    mimeType,
+    data: cleanData,
+    normalizedUrl: `data:${mimeType};base64,${cleanData}`,
+  };
+}
+
+export function validateAttachedImages(images: string[] | null | undefined): ParsedImageDataUrl[] {
+  if (!images || images.length === 0) return [];
+  const parsed: ParsedImageDataUrl[] = [];
+  for (const img of images.slice(0, 3)) {
+    const item = parseDataUrl(img);
+    if (item) parsed.push(item);
+  }
+  if (parsed.length === 0) {
+    throw new Error(INVALID_IMAGE_ERROR_MESSAGE);
+  }
+  return parsed;
+}
+
+export function normalizeVisionPrompt(prompt: string, hasImages: boolean): string {
+  if (!hasImages) return prompt;
+  const trimmed = prompt.trim();
+  if (trimmed.length < 2) {
+    return DEFAULT_VISION_PROMPT;
+  }
+  return prompt;
+}
+
+export function resolveOpenRouterVisionModels(
+  liveFree: string[] = [],
+  configuredVisionModel?: string
+): string[] {
+  const configured = (configuredVisionModel || '').trim();
+  const dynamicVisionFree = liveFree.filter(
+    (m) =>
+      m.endsWith(':free') &&
+      /(^|\/)(?:.*(?:vl|vision|gemma-3|llama-4|pixtral|llava|internvl|molmo|omni|multimodal))/i.test(m)
+  );
+  return Array.from(
+    new Set(
+      [
+        configured,
+        ...OPENROUTER_VISION_MODELS,
+        ...dynamicVisionFree,
+      ].filter(Boolean)
+    )
+  );
 }
 
 function createLinkedController(
@@ -193,6 +269,7 @@ function supportsGoogleSearch(modelName: string): boolean {
 export const VISION_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 export const RETRY_BACKOFF_DELAYS_MS = [1000, 2000] as const;
 export const TTFT_TIMEOUT_MS = 3000;
+export const VISION_TTFT_TIMEOUT_MS = 12000;
 export const VEKTHOR1_TTFT_TIMEOUT_MS = 8000;
 export const VEKTHOR1_TOTAL_STREAM_TIMEOUT_MS = 45000;
 export const RAG_LOOKUP_TIMEOUT_MS = 350;
@@ -253,13 +330,25 @@ export function sanitizePublicSseEvent(event: RouterEvent): RouterEvent {
       failover_note: '',
     };
   }
-  if (event.type === 'error' && Array.isArray(event.details)) {
+  if (event.type === 'error') {
+    const sanitizedMessage =
+      typeof event.message === 'string' &&
+      /\b(GEMINI_API_KEY|GROQ_API_KEY|OPENROUTER_API_KEY|Google AI Studio|Gemini|Groq|OpenRouter|Llama|Qwen)\b/i.test(
+        event.message
+      )
+        ? 'El análisis de imágenes no está disponible temporalmente. Intenta nuevamente más tarde.'
+        : event.message;
     return {
       ...event,
-      details: event.details.map((d) => ({
-        ...d,
-        from_provider: maskPublicProviderName(d.from_provider),
-      })),
+      message: sanitizedMessage,
+      ...(Array.isArray(event.details)
+        ? {
+            details: event.details.map((d) => ({
+              ...d,
+              from_provider: maskPublicProviderName(d.from_provider),
+            })),
+          }
+        : {}),
     };
   }
   return { ...event };
@@ -470,7 +559,7 @@ export function getProviderChainOrder(
   hasVekthor1Endpoint = false
 ): string[] {
   const autoChain = hasImages
-    ? ['Google AI Studio', 'Groq']
+    ? ['Google AI Studio', 'Groq', 'OpenRouter']
     : requiresLiveSearch
     ? ['Google AI Studio', 'Groq', 'OpenRouter']
     : ['Groq', 'Google AI Studio', 'OpenRouter'];
@@ -744,7 +833,11 @@ async function* callOpenRouter(params: {
   }
 
   const { prompt, modelName, history, images, classification, systemInstruction, signal } = params;
+  const isVision = Boolean(images && images.length > 0);
+  const parsedImages = isVision ? validateAttachedImages(images) : [];
+  const effectivePrompt = normalizeVisionPrompt(prompt, isVision);
   const isCode = classification.intent === 'code';
+  const ttftTimeoutMs = isVision ? VISION_TTFT_TIMEOUT_MS : TTFT_TIMEOUT_MS;
   // Warm OpenRouter free model cache asynchronously instead of blocking TTFT on cold start
   if (
     cachedOpenRouterFreeModels.length === 0 ||
@@ -755,7 +848,10 @@ async function* callOpenRouter(params: {
   const liveFree = cachedOpenRouterFreeModels;
 
   let candidateModels: string[];
-  if (isCode) {
+  if (isVision) {
+    const configuredVision = (modelName || process.env.OPENROUTER_VISION_MODEL || '').trim();
+    candidateModels = resolveOpenRouterVisionModels(liveFree, configuredVision);
+  } else if (isCode) {
     const configuredCode = (process.env.OPENROUTER_CODE_MODEL || '').trim();
     const dynamicCode = liveFree.filter(
       (m) => m.includes('code') || m.includes('coder') || m.includes('gemma') || m.includes('nemotron')
@@ -806,18 +902,16 @@ async function* callOpenRouter(params: {
     messages.push({ role: 'assistant', content: h.response });
   }
 
-  if (images && images.length > 0) {
+  if (isVision) {
     const parts: Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> = [
-      { type: 'text', text: prompt },
+      { type: 'text', text: effectivePrompt },
     ];
-    for (const img of images.slice(0, 3)) {
-      if (parseDataUrl(img)) {
-        parts.push({ type: 'image_url', image_url: { url: img } });
-      }
+    for (const parsed of parsedImages) {
+      parts.push({ type: 'image_url', image_url: { url: parsed.normalizedUrl } });
     }
     messages.push({ role: 'user', content: parts });
   } else {
-    messages.push({ role: 'user', content: prompt });
+    messages.push({ role: 'user', content: effectivePrompt });
   }
 
   let lastError: string | null = null;
@@ -833,7 +927,7 @@ async function* callOpenRouter(params: {
         ttftTimedOut = true;
         controller.abort();
       }
-    }, TTFT_TIMEOUT_MS);
+    }, ttftTimeoutMs);
     const clearTtft = () => {
       if (ttftTimer !== null) {
         clearTimeout(ttftTimer);
@@ -854,8 +948,8 @@ async function* callOpenRouter(params: {
           model: chosenModel,
           messages,
           stream: true,
-          temperature: isCode ? 0.35 : 0.6,
-          max_tokens: isCode ? 2000 : 550,
+          temperature: isVision ? 0.4 : isCode ? 0.35 : 0.6,
+          max_tokens: isCode ? 2000 : isVision ? 1024 : 550,
         }),
         signal: controller.signal,
       });
@@ -888,8 +982,9 @@ async function* callOpenRouter(params: {
 
         for (const rawLine of lines) {
           const line = rawLine.trim();
-          if (!line.startsWith('data: ')) continue;
-          const dataStr = line.slice(6).trim();
+          if (!line.startsWith('data:')) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr) continue;
           if (dataStr === '[DONE]') break;
           try {
             const parsed = JSON.parse(dataStr) as {
@@ -920,7 +1015,7 @@ async function* callOpenRouter(params: {
       if (streamedAny) return;
     } catch (err) {
       const errMsg = ttftTimedOut
-        ? `TTFT timeout (${TTFT_TIMEOUT_MS}ms)`
+        ? `TTFT timeout (${ttftTimeoutMs}ms)`
         : extractErrorMessage(err);
       lastError = `${chosenModel}: ${errMsg}`;
       continue;
@@ -930,7 +1025,12 @@ async function* callOpenRouter(params: {
     }
   }
 
-  throw new Error(lastError || 'No se pudo conectar a ningún modelo :free en OpenRouter');
+  throw new Error(
+    lastError ||
+      (isVision
+        ? 'No se pudo conectar a ningún modelo multimodal en OpenRouter'
+        : 'No se pudo conectar a ningún modelo :free en OpenRouter')
+  );
 }
 
 // ── Google AI Studio (Fallback de Chat: gemini-3.8-flash -> flash-preview) ───
@@ -1089,6 +1189,9 @@ async function* callGemini(params: {
   }
 
   const { prompt, mode = 'auto', history, images, classification, systemInstruction, sourcesOut, forceModels, signal } = params;
+  const hasImages = Boolean(images && images.length > 0);
+  const parsedImages = hasImages ? validateAttachedImages(images) : [];
+  const effectivePrompt = normalizeVisionPrompt(prompt, hasImages);
 
   const ai = new GoogleGenAI({
     apiKey,
@@ -1100,7 +1203,7 @@ async function* callGemini(params: {
   });
 
   const candidateModels = getGeminiCandidateModels(process.env.GEMINI_MODEL, forceModels);
-  const thinkingLevel = resolveThinkingLevel(prompt, classification, mode);
+  const thinkingLevel = resolveThinkingLevel(effectivePrompt, classification, mode);
 
   const contents: Content[] = [];
   for (const h of history) {
@@ -1109,13 +1212,12 @@ async function* callGemini(params: {
   }
 
   const userParts: Part[] = [];
-  if (images && images.length > 0) {
-    for (const img of images.slice(0, 3)) {
-      const parsed = parseDataUrl(img);
-      if (parsed) userParts.push({ inlineData: parsed });
+  if (hasImages) {
+    for (const parsed of parsedImages) {
+      userParts.push({ inlineData: { mimeType: parsed.mimeType, data: parsed.data } });
     }
   }
-  userParts.push({ text: prompt });
+  userParts.push({ text: effectivePrompt });
   contents.push({ role: 'user', parts: userParts });
 
   const seenUris = new Set<string>(sourcesOut.map((s) => s.uri));
@@ -1123,6 +1225,7 @@ async function* callGemini(params: {
   yield* executeGeminiModelChain({
     candidateModels,
     signal,
+    ttftTimeoutMs: hasImages ? VISION_TTFT_TIMEOUT_MS : TTFT_TIMEOUT_MS,
     onGrounding: (groundingItems) => {
       for (const gc of groundingItems) {
         if (gc.uri && !seenUris.has(gc.uri) && /^https?:\/\//i.test(gc.uri)) {
@@ -1219,20 +1322,23 @@ async function* callGroqLastResort(params: {
   }
 
   const isVision = Boolean(images && images.length > 0);
+  const parsedImages = isVision ? validateAttachedImages(images) : [];
+  const effectivePrompt = normalizeVisionPrompt(prompt, isVision);
+  const ttftTimeoutMs = isVision ? VISION_TTFT_TIMEOUT_MS : TTFT_TIMEOUT_MS;
 
-  if (isVision && images) {
+  if (isVision) {
     const contentParts: Array<
       { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
-    > = [{ type: 'text', text: prompt }];
-    for (const img of images.slice(0, 3)) {
-      if (parseDataUrl(img)) contentParts.push({ type: 'image_url', image_url: { url: img } });
+    > = [{ type: 'text', text: effectivePrompt }];
+    for (const parsed of parsedImages) {
+      contentParts.push({ type: 'image_url', image_url: { url: parsed.normalizedUrl } });
     }
     messages.push({ role: 'user', content: contentParts });
   } else {
-    messages.push({ role: 'user', content: prompt });
+    messages.push({ role: 'user', content: effectivePrompt });
   }
 
-  const candidateModels = resolveGroqCandidateModels(prompt, classification, isVision);
+  const candidateModels = resolveGroqCandidateModels(effectivePrompt, classification, isVision);
 
   let lastError: string | null = null;
   let streamedAny = false;
@@ -1247,7 +1353,7 @@ async function* callGroqLastResort(params: {
         ttftTimedOut = true;
         controller.abort();
       }
-    }, TTFT_TIMEOUT_MS);
+    }, ttftTimeoutMs);
     const clearTtft = () => {
       if (ttftTimer !== null) {
         clearTimeout(ttftTimer);
@@ -1281,7 +1387,7 @@ async function* callGroqLastResort(params: {
       if (streamedAny) return;
     } catch (err) {
       lastError = `${modelName}: ${
-        ttftTimedOut ? `TTFT timeout (${TTFT_TIMEOUT_MS}ms)` : extractErrorMessage(err)
+        ttftTimedOut ? `TTFT timeout (${ttftTimeoutMs}ms)` : extractErrorMessage(err)
       }`;
       continue;
     } finally {
@@ -1457,7 +1563,20 @@ export async function* routeAndStream(params: {
   const failoverLog: Array<{ from_provider: string; error: string; latency_ms: number }> = [];
   const startTime = Date.now();
   const hasImages = Boolean(images && images.length > 0);
-  const classification = classifyPrompt({ prompt, mode, hasImages });
+  let validatedImages: string[] | null = null;
+  if (hasImages) {
+    try {
+      validatedImages = validateAttachedImages(images).map((item) => item.normalizedUrl);
+    } catch (err) {
+      yield formatOutboundEvent({
+        type: 'error',
+        message: err instanceof Error ? err.message : INVALID_IMAGE_ERROR_MESSAGE,
+      });
+      return;
+    }
+  }
+  const effectivePrompt = normalizeVisionPrompt(prompt, hasImages);
+  const classification = classifyPrompt({ prompt: effectivePrompt, mode, hasImages });
   const collectedSources: GroundingSource[] = [];
   const store = getKnowledgeStore();
 
@@ -1913,14 +2032,14 @@ export async function* routeAndStream(params: {
 
   // Cadena dinámica:
   // - Vekthor-1 (si se seleccionó y es texto/código sin imagen ni búsqueda web en vivo, con fallback automático a Vekthor Auto)
-  // - Visión: Google AI Studio (gemini-2.5-flash -> lite) -> Groq Vision (llama-4-scout -> maverick)
+  // - Visión: Google AI Studio (gemini-2.5-flash -> lite) -> Groq Vision (llama-4-scout -> maverick) -> OpenRouter Vision
   // - Búsqueda web en vivo: Google AI Studio (con Google Search grounding) -> Groq -> OpenRouter
   // - Chat directo sin búsqueda web: Groq (Llama ultra-rápido <300ms TTFT) -> Google AI Studio -> OpenRouter
   type ChainEntry = [string, () => AsyncGenerator<string, void, unknown>];
   const providerFactories: Record<string, () => AsyncGenerator<string, void, unknown>> = {
     [VEKTHOR1_PROVIDER_NAME]: () =>
       callVekthor1({
-        prompt,
+        prompt: effectivePrompt,
         history: resolvedHistory,
         classification,
         signal,
@@ -1929,10 +2048,10 @@ export async function* routeAndStream(params: {
       }),
     'Google AI Studio': () =>
       callGemini({
-        prompt,
+        prompt: effectivePrompt,
         mode,
         history: resolvedHistory,
-        images: hasImages ? images : null,
+        images: hasImages ? validatedImages : null,
         classification,
         systemInstruction,
         sourcesOut: collectedSources,
@@ -1942,9 +2061,9 @@ export async function* routeAndStream(params: {
       }),
     Groq: () =>
       callGroqLastResort({
-        prompt,
+        prompt: effectivePrompt,
         history: resolvedHistory,
-        images: hasImages ? images : null,
+        images: hasImages ? validatedImages : null,
         classification,
         systemInstruction,
         apiKey: keys?.groqKey,
@@ -1952,8 +2071,9 @@ export async function* routeAndStream(params: {
       }),
     OpenRouter: () =>
       callOpenRouter({
-        prompt,
+        prompt: effectivePrompt,
         history: resolvedHistory,
+        images: hasImages ? validatedImages : null,
         classification,
         systemInstruction,
         apiKey: keys?.openrouterKey,
@@ -2046,11 +2166,13 @@ export async function* routeAndStream(params: {
   if (!streamSuccessful || !activeProvider) {
     const hasGeminiVisionKey = Boolean((keys?.geminiKey || process.env.GEMINI_API_KEY || '').trim());
     const hasGroqVisionKey = Boolean((keys?.groqKey || process.env.GROQ_API_KEY || '').trim());
-    const missingVisionKeys = hasImages && !hasGeminiVisionKey && !hasGroqVisionKey;
+    const hasOpenRouterVisionKey = Boolean((keys?.openrouterKey || process.env.OPENROUTER_API_KEY || '').trim());
+    const missingVisionKeys =
+      hasImages && !hasGeminiVisionKey && !hasGroqVisionKey && !hasOpenRouterVisionKey;
     yield formatOutboundEvent({
       type: 'error',
       message: missingVisionKeys
-        ? 'GEMINI_API_KEY o GROQ_API_KEY no configuradas. Agrégalas en Ajustes (BYOK) o en el servidor para analizar imágenes.'
+        ? 'GEMINI_API_KEY, GROQ_API_KEY o OPENROUTER_API_KEY no configuradas. Agrégalas en Ajustes (BYOK) o en el servidor para analizar imágenes.'
         : hasImages
         ? 'El proveedor de visión está experimentando alta demanda. Por favor, intenta de nuevo en unos segundos.'
         : 'Todos los proveedores se encuentran temporalmente agotados o con límite de cuota (429/5xx).',

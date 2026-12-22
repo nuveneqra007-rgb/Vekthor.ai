@@ -402,12 +402,14 @@ chatTextarea.addEventListener('keydown', (e) => {
   }
 });
 
-const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+const SAFE_IMAGE_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB por imagen original
 const MAX_IMAGE_DIMENSION = 1280;
-const IMAGE_COMPRESS_QUALITY = 0.84;
+const IMAGE_COMPRESS_QUALITY = 0.86;
 const MAX_TOTAL_IMAGES_PAYLOAD_CHARS = 3_600_000; // Margen seguro bajo el límite 4.5 MB de Vercel
+const DEFAULT_VISION_PROMPT =
+  'Analiza detalladamente esta imagen: describe qué ves, transcribe cualquier texto o código visible y explica su contenido.';
 
 function loadImageElement(src) {
   return new Promise((resolve, reject) => {
@@ -419,13 +421,23 @@ function loadImageElement(src) {
 }
 
 async function compressImageToDataUrl(file) {
+  const originalDataUrl = await toBase64(file);
+  if (typeof originalDataUrl !== 'string') {
+    return originalDataUrl;
+  }
+
+  // Conservar GIFs animados livianos sin perder animación; comprimir solo si exceden margen seguro
+  if (file.type === 'image/gif' && originalDataUrl.length <= 1_200_000) {
+    return originalDataUrl;
+  }
+
   const objectUrl = URL.createObjectURL(file);
   try {
     const img = await loadImageElement(objectUrl);
     const origW = img.naturalWidth || img.width || 0;
     const origH = img.naturalHeight || img.height || 0;
     if (!origW || !origH) {
-      return await toBase64(file);
+      return originalDataUrl;
     }
 
     const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(origW, origH));
@@ -437,43 +449,37 @@ async function compressImageToDataUrl(file) {
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      return await toBase64(file);
+      return originalDataUrl;
     }
 
-    // Preferir WebP (preserva transparencia y texto nítido con menor peso) o JPEG 0.84 como fallback universal
+    // Fondo blanco limpio antes de exportar JPEG para evitar fondos negros en PNG transparentes
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, targetW, targetH);
 
-    let dataUrl = '';
-    try {
-      const webpUrl = canvas.toDataURL('image/webp', IMAGE_COMPRESS_QUALITY);
-      if (webpUrl && webpUrl.startsWith('data:image/webp;base64,')) {
-        dataUrl = webpUrl;
-      }
-    } catch {
-      // Continuar con JPEG
-    }
-
-    if (!dataUrl) {
-      // Fondo blanco limpio antes de exportar JPEG para evitar fondos negros en PNG transparentes
-      ctx.save();
-      ctx.globalCompositeOperation = 'destination-over';
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, targetW, targetH);
-      ctx.restore();
-      dataUrl = canvas.toDataURL('image/jpeg', IMAGE_COMPRESS_QUALITY);
+    let compressedUrl = canvas.toDataURL('image/jpeg', IMAGE_COMPRESS_QUALITY);
+    if (!compressedUrl || !compressedUrl.startsWith('data:image/jpeg;base64,')) {
+      return originalDataUrl;
     }
 
     // Si aún supera 1.2 MB en Base64 (ej. captura ultra-densa), aplicar una segunda pasada suave
-    if (dataUrl.length > 1_200_000) {
+    if (compressedUrl.length > 1_200_000) {
       const compactJpeg = canvas.toDataURL('image/jpeg', 0.74);
-      if (compactJpeg && compactJpeg.length < dataUrl.length) {
-        dataUrl = compactJpeg;
+      if (compactJpeg && compactJpeg.length < compressedUrl.length) {
+        compressedUrl = compactJpeg;
       }
     }
 
-    return dataUrl;
+    // Usar el JPEG comprimido si redujo dimensiones o pesa menos que el original
+    if (scale < 1 || compressedUrl.length < originalDataUrl.length) {
+      return compressedUrl;
+    }
+
+    return originalDataUrl.replace(/^data:image\/jpg;base64,/i, 'data:image/jpeg;base64,');
+  } catch {
+    return originalDataUrl.replace(/^data:image\/jpg;base64,/i, 'data:image/jpeg;base64,');
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
@@ -1316,10 +1322,15 @@ const FRIENDLY_VISION_ERROR_MESSAGE =
 function formatChatErrorMessage(rawMessage, { isVision = false, statusCode = 0 } = {}) {
   const msg = String(rawMessage || '').trim();
   if (isVision) {
-    if (/(GEMINI_API_KEY|GROQ_API_KEY).*no configurada/i.test(msg)) {
+    if (/(GEMINI_API_KEY|GROQ_API_KEY|OPENROUTER_API_KEY).*no configurada/i.test(msg)) {
       return 'El análisis de imágenes no está disponible temporalmente. Intenta nuevamente más tarde.';
     }
-    if ((statusCode === 400 || statusCode === 413) && msg && !msg.startsWith('{') && !msg.startsWith('[')) {
+    if (
+      (statusCode === 400 || statusCode === 413 || /imagen adjunta inv[aá]lida/i.test(msg)) &&
+      msg &&
+      !msg.startsWith('{') &&
+      !msg.startsWith('[')
+    ) {
       return msg;
     }
     return FRIENDLY_VISION_ERROR_MESSAGE;
@@ -1353,7 +1364,7 @@ async function handleSend() {
     activeSessionTitle.textContent = shortTitle;
   }
 
-  const promptText = text || 'Analiza detalladamente esta imagen adjunta.';
+  const promptText = isVisionRequest && text.length < 2 ? DEFAULT_VISION_PROMPT : text;
   renderUserMessage(promptText, sentImages);
 
   chatTextarea.value = '';
