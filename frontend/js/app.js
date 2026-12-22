@@ -1258,6 +1258,7 @@ function createAssistantBubble({ initialProvider = 'Pensando…', initialLatency
 
   return {
     bubbleEl: bubble,
+    headerEl: header,
     metaLeft,
     contentEl,
     providerEl,
@@ -1373,6 +1374,7 @@ async function handleSend() {
   renderImagePreviews();
 
   const {
+    headerEl,
     metaLeft,
     contentEl,
     providerEl,
@@ -1385,6 +1387,14 @@ async function handleSend() {
     copyResponseBtn,
   } = createAssistantBubble();
   scrollToBottom();
+
+  const clearThinkingIndicator = () => {
+    providerEl.className = 'routing-provider';
+    providerEl.textContent = '';
+    providerEl.hidden = true;
+    latencyEl.textContent = '';
+    if (headerEl) headerEl.hidden = true;
+  };
 
   let renderRafId = null;
 
@@ -1521,6 +1531,7 @@ async function handleSend() {
               cancelAnimationFrame(renderRafId);
               renderRafId = null;
             }
+            clearThinkingIndicator();
             contentEl.classList.remove('streaming');
             const friendlyMsg = formatChatErrorMessage(event.message, { isVision: isVisionRequest });
             contentEl.innerHTML = `<div class="error-inline">${escapeHTML(friendlyMsg)}</div>`;
@@ -1532,6 +1543,7 @@ async function handleSend() {
     }
 
     if (!receivedTerminalEvent && !activeStreamController.signal.aborted) {
+      clearThinkingIndicator();
       contentEl.classList.remove('streaming');
       const fallbackErr = isVisionRequest
         ? FRIENDLY_VISION_ERROR_MESSAGE
@@ -1557,6 +1569,7 @@ async function handleSend() {
     if (err && err.name === 'AbortError') {
       return;
     }
+    clearThinkingIndicator();
     let errText;
     if (isVisionRequest) {
       errText = formatChatErrorMessage(err?.message, {

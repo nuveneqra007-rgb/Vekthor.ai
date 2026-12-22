@@ -8,6 +8,7 @@ import { ThinkingLevel } from '@google/genai';
 import { SEARCH_TIMEOUTS_MS } from './search.ts';
 import {
   buildGroqRequestOptions,
+  buildOpenRouterRequestMessages,
   DEFAULT_VISION_PROMPT,
   executeGeminiModelChain,
   extractOpenRouterFreeVisionModels,
@@ -27,7 +28,9 @@ import {
   resolveThinkingLevel,
   shouldRunInlineJudge,
   shouldRunSecondSearchPass,
+  supportsThinkingLevel,
   TTFT_TIMEOUT_MS,
+  VISION_FALLBACK_MODELS,
   VISION_TTFT_TIMEOUT_MS,
   withTimeoutFallback,
 } from './router.ts';
@@ -377,19 +380,38 @@ test('provider routing uses Groq-first for instant chat, Google-first for live s
   assert.deepEqual(getProviderChainOrder(false, true), ['Google AI Studio', 'Groq', 'OpenRouter']);
   assert.deepEqual(getProviderChainOrder(true), ['Google AI Studio', 'OpenRouter', 'Groq']);
 
-  assert.deepEqual(getVisionCandidateModels(), ['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+  assert.deepEqual([...VISION_FALLBACK_MODELS], [
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-2.5-flash',
+  ]);
+  assert.deepEqual(getVisionCandidateModels(), [
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-2.5-flash',
+  ]);
+  assert.equal(getVisionCandidateModels()[0], 'gemini-3.5-flash-lite');
   assert.deepEqual(
     getGeminiCandidateModels('', undefined),
-    ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
+    ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash']
+  );
+  // Deprecated gemini-2.5-flash-lite env override is ignored in favor of 3.5 chain
+  assert.deepEqual(
+    getGeminiCandidateModels('gemini-2.5-flash-lite', undefined),
+    ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash']
   );
   assert.deepEqual(
     getGeminiCandidateModels('gemini-2.5-flash-lite', getVisionCandidateModels()),
-    ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
+    ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash']
   );
   assert.deepEqual(
     getGeminiCandidateModels('gemini-2.5-flash-lite', 'gemini-2.5-flash'),
     ['gemini-2.5-flash']
   );
+
+  assert.equal(supportsThinkingLevel('gemini-3.5-flash-lite'), false);
+  assert.equal(supportsThinkingLevel('gemini-3.5-flash'), true);
+  assert.equal(supportsThinkingLevel('gemini-2.5-flash'), false);
 
   assert.equal(getRetryBackoffDelayMs(1), 1000);
   assert.equal(getRetryBackoffDelayMs(2), 2000);
@@ -417,10 +439,10 @@ test('provider routing uses Groq-first for instant chat, Google-first for live s
   assert.match(visionPrompt, /PROHIBIDO inventar/i);
 });
 
-test('executeGeminiModelChain retries twice with 1s and 2s backoff before falling back to gemini-2.5-flash-lite on transient 503/timeout', async () => {
+test('executeGeminiModelChain retries twice with 1s and 2s backoff before falling back to gemini-3.5-flash on transient 503/timeout', async () => {
   const attempts: Array<{ model: string; attempt: number }> = [];
   const sleepDelays: number[] = [];
-  let flashAttempts = 0;
+  let flashLiteAttempts = 0;
 
   const chunks: string[] = [];
   for await (const txt of executeGeminiModelChain({
@@ -429,13 +451,13 @@ test('executeGeminiModelChain retries twice with 1s and 2s backoff before fallin
       sleepDelays.push(ms);
     },
     streamModel: async function* (modelName) {
-      if (modelName === 'gemini-2.5-flash') {
-        flashAttempts += 1;
-        attempts.push({ model: modelName, attempt: flashAttempts });
-        if (flashAttempts === 1) {
+      if (modelName === 'gemini-3.5-flash-lite') {
+        flashLiteAttempts += 1;
+        attempts.push({ model: modelName, attempt: flashLiteAttempts });
+        if (flashLiteAttempts === 1) {
           throw new Error('got status: 503 Service Unavailable. {"error":{"code":503,"message":"This model is currently experiencing high demand."}}');
         }
-        if (flashAttempts === 2) {
+        if (flashLiteAttempts === 2) {
           throw new Error('503 UNAVAILABLE');
         }
         throw new Error('Request timeout');
@@ -450,10 +472,10 @@ test('executeGeminiModelChain retries twice with 1s and 2s backoff before fallin
   assert.equal(chunks.join(''), 'Análisis completado con respaldo multimodal.');
   assert.deepEqual(sleepDelays, [1000, 2000]);
   assert.deepEqual(attempts, [
-    { model: 'gemini-2.5-flash', attempt: 1 },
-    { model: 'gemini-2.5-flash', attempt: 2 },
-    { model: 'gemini-2.5-flash', attempt: 3 },
-    { model: 'gemini-2.5-flash-lite', attempt: 1 },
+    { model: 'gemini-3.5-flash-lite', attempt: 1 },
+    { model: 'gemini-3.5-flash-lite', attempt: 2 },
+    { model: 'gemini-3.5-flash-lite', attempt: 3 },
+    { model: 'gemini-3.5-flash', attempt: 1 },
   ]);
 });
 
@@ -464,13 +486,13 @@ test('executeGeminiModelChain fails over immediately without retries or backoff 
   await assert.rejects(
     async () => {
       for await (const _txt of executeGeminiModelChain({
-        candidateModels: ['gemini-2.5-flash', 'gemini-2.5-flash-lite'],
+        candidateModels: ['gemini-3.5-flash-lite', 'gemini-3.5-flash'],
         sleep: async (ms) => {
           sleepDelays.push(ms);
         },
         streamModel: async function* (modelName) {
           attempts.push(modelName);
-          if (modelName === 'gemini-2.5-flash') {
+          if (modelName === 'gemini-3.5-flash-lite') {
             throw new Error('got status: 429 RESOURCE_EXHAUSTED');
           }
           throw new Error('You exceeded your current quota for this API key');
@@ -486,7 +508,7 @@ test('executeGeminiModelChain fails over immediately without retries or backoff 
     }
   );
 
-  assert.deepEqual(attempts, ['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+  assert.deepEqual(attempts, ['gemini-3.5-flash-lite', 'gemini-3.5-flash']);
   assert.deepEqual(sleepDelays, []);
 });
 
@@ -510,12 +532,76 @@ test('executeGeminiModelChain retries twice with 1s/2s backoff before throwing w
     },
     (err: unknown) => {
       assert.ok(err instanceof Error);
-      assert.match(err.message, /gemini-2\.5-flash-lite: 503 This model is currently experiencing high demand/i);
+      assert.match(err.message, /gemini-2\.5-flash: 503 This model is currently experiencing high demand/i);
       assert.equal(err.message.includes('{'), false);
       return true;
     }
   );
-  assert.deepEqual(sleepDelays, [1000, 2000, 1000, 2000]);
+  assert.deepEqual(sleepDelays, [1000, 2000, 1000, 2000, 1000, 2000]);
+});
+
+test('buildOpenRouterRequestMessages strips role:system for google/gemma-* models and prepends system prompt to last user message (text and multimodal)', () => {
+  const sys = 'Eres Vekthor AI visión.';
+  const multimodalBase = [
+    { role: 'system' as const, content: sys },
+    { role: 'user' as const, content: 'Hola' },
+    { role: 'assistant' as const, content: 'Hola, ¿en qué ayudo?' },
+    {
+      role: 'user' as const,
+      content: [
+        { type: 'text' as const, text: 'Describe esta imagen' },
+        { type: 'image_url' as const, image_url: { url: 'data:image/jpeg;base64,iVBORw0KGgo=' } },
+      ],
+    },
+  ];
+
+  // Non-Gemma models keep role:system untouched
+  const nemotronMsgs = buildOpenRouterRequestMessages(
+    'nvidia/nemotron-3.5-super-vl:free',
+    multimodalBase,
+    sys
+  );
+  assert.equal(nemotronMsgs[0].role, 'system');
+  assert.equal(nemotronMsgs.length, 4);
+
+  // Gemma-4 models omit role:system and prepend system prompt to last multimodal user text part without mutating base
+  const gemmaVisionMsgs = buildOpenRouterRequestMessages(
+    'google/gemma-4-31b-it:free',
+    multimodalBase,
+    sys
+  );
+  assert.equal(gemmaVisionMsgs.some((m) => m.role === 'system'), false);
+  assert.equal(gemmaVisionMsgs.length, 3);
+  const lastVisionMsg = gemmaVisionMsgs[2];
+  assert.equal(lastVisionMsg.role, 'user');
+  assert.ok(Array.isArray(lastVisionMsg.content));
+  assert.deepEqual(lastVisionMsg.content[0], {
+    type: 'text',
+    text: `${sys}\n\nDescribe esta imagen`,
+  });
+  assert.deepEqual(lastVisionMsg.content[1], {
+    type: 'image_url',
+    image_url: { url: 'data:image/jpeg;base64,iVBORw0KGgo=' },
+  });
+  // Base array remains unmutated for subsequent non-Gemma models
+  assert.equal(multimodalBase[0].role, 'system');
+  assert.ok(Array.isArray(multimodalBase[3].content));
+  assert.deepEqual(multimodalBase[3].content[0], { type: 'text', text: 'Describe esta imagen' });
+
+  // Gemma-4 text-only messages also fold system prompt into last string user content
+  const textBase = [
+    { role: 'system' as const, content: sys },
+    { role: 'user' as const, content: 'Explica TypeScript' },
+  ];
+  const gemmaTextMsgs = buildOpenRouterRequestMessages(
+    'google/gemma-4-26b-a4b-it:free',
+    textBase,
+    sys
+  );
+  assert.equal(gemmaTextMsgs.some((m) => m.role === 'system'), false);
+  assert.deepEqual(gemmaTextMsgs, [
+    { role: 'user', content: `${sys}\n\nExplica TypeScript` },
+  ]);
 });
 
 test('routeAndStream attempts Google AI Studio, OpenRouter Vision, then Groq Vision fallback for images', async () => {

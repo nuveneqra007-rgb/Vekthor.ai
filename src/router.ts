@@ -141,6 +141,7 @@ const DEPRECATED_OR_EXCLUDED_GEMINI_MODELS = new Set([
   'gemini-2.0-flash-lite-preview-02-05',
   'gemini-2.0-pro',
   'gemini-2.0-flash-thinking',
+  'gemini-2.5-flash-lite',
   'gemini-4-hydrogen',
   'gemini-4-neon',
   'gemini-4-carbon',
@@ -305,15 +306,19 @@ function isValidGeminiChatModel(model: string): boolean {
   return !DEPRECATED_OR_EXCLUDED_GEMINI_MODELS.has(model.toLowerCase());
 }
 
-function supportsThinkingLevel(modelName: string): boolean {
-  return modelName.startsWith('gemini-3');
+export function supportsThinkingLevel(modelName: string): boolean {
+  return modelName.startsWith('gemini-3') && !modelName.includes('flash-lite');
 }
 
 function supportsGoogleSearch(modelName: string): boolean {
   return !modelName.includes('flash-lite');
 }
 
-export const VISION_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
+export const VISION_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-2.5-flash',
+] as const;
 export const RETRY_BACKOFF_DELAYS_MS = [1000, 2000] as const;
 export const TTFT_TIMEOUT_MS = 3000;
 export const VISION_TTFT_TIMEOUT_MS = 12000;
@@ -597,8 +602,9 @@ export function getGeminiCandidateModels(
     new Set(
       [
         isValidGeminiChatModel(configured) ? configured : '',
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
         'gemini-2.5-flash',
-        'gemini-2.5-flash-lite',
       ].filter(Boolean)
     )
   );
@@ -871,6 +877,66 @@ async function getLiveOpenRouterFreeModels(): Promise<string[]> {
   return cachedOpenRouterFreeModels;
 }
 
+export type OpenRouterMsg =
+  | { role: 'system' | 'assistant'; content: string }
+  | {
+      role: 'user';
+      content:
+        | string
+        | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
+    };
+
+export function buildOpenRouterRequestMessages(
+  chosenModel: string,
+  baseMessages: OpenRouterMsg[],
+  systemPrompt: string
+): OpenRouterMsg[] {
+  if (!chosenModel.startsWith('google/gemma')) {
+    return baseMessages;
+  }
+
+  const trimmedSystem = systemPrompt.trim();
+  const withoutSystem: OpenRouterMsg[] = baseMessages
+    .filter((msg) => msg.role !== 'system')
+    .map((msg) => {
+      if (msg.role === 'user' && Array.isArray(msg.content)) {
+        return {
+          role: 'user',
+          content: msg.content.map((part) => ({ ...part })),
+        };
+      }
+      return { ...msg };
+    });
+
+  if (!trimmedSystem) {
+    return withoutSystem;
+  }
+
+  for (let i = withoutSystem.length - 1; i >= 0; i--) {
+    const msg = withoutSystem[i];
+    if (msg.role !== 'user') continue;
+    if (typeof msg.content === 'string') {
+      msg.content = `${trimmedSystem}\n\n${msg.content}`;
+    } else if (Array.isArray(msg.content)) {
+      const textPartIdx = msg.content.findIndex((p) => p.type === 'text');
+      if (textPartIdx >= 0) {
+        const part = msg.content[textPartIdx];
+        if (part.type === 'text') {
+          msg.content[textPartIdx] = {
+            type: 'text',
+            text: `${trimmedSystem}\n\n${part.text}`,
+          };
+        }
+      } else {
+        msg.content.unshift({ type: 'text', text: trimmedSystem });
+      }
+    }
+    break;
+  }
+
+  return withoutSystem;
+}
+
 async function* callOpenRouter(params: {
   prompt: string;
   modelName?: string;
@@ -942,15 +1008,6 @@ async function* callOpenRouter(params: {
     );
   }
 
-  type OpenRouterMsg =
-    | { role: 'system' | 'assistant'; content: string }
-    | {
-        role: 'user';
-        content:
-          | string
-          | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
-      };
-
   const openRouterSystemPrompt = isVision ? OPENROUTER_VISION_SYSTEM_PROMPT : systemInstruction;
   const messages: OpenRouterMsg[] = [{ role: 'system', content: openRouterSystemPrompt }];
   for (const h of history) {
@@ -975,6 +1032,11 @@ async function* callOpenRouter(params: {
 
   for (const chosenModel of candidateModels.slice(0, 4)) {
     if (signal?.aborted) break;
+    const modelMessages = buildOpenRouterRequestMessages(
+      chosenModel,
+      messages,
+      openRouterSystemPrompt
+    );
     const { controller, cleanup } = createLinkedController(GEMINI_TOTAL_STREAM_TIMEOUT_MS, signal);
     let receivedFirstToken = false;
     let ttftTimedOut = false;
@@ -1002,7 +1064,7 @@ async function* callOpenRouter(params: {
         },
         body: JSON.stringify({
           model: chosenModel,
-          messages,
+          messages: modelMessages,
           stream: true,
           temperature: isVision ? 0.4 : isCode ? 0.35 : 0.6,
           max_tokens: isCode ? 2000 : isVision ? 1024 : 550,
@@ -1304,7 +1366,7 @@ async function* callGemini(params: {
         systemInstruction,
         abortSignal: attemptSignal,
       };
-      if (supportsThinkingLevel(modelName)) {
+      if (!hasImages && supportsThinkingLevel(modelName)) {
         config.thinkingConfig = { thinkingLevel };
       }
       if (wantNativeSearch) {
