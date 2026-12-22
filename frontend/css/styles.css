@@ -832,16 +832,18 @@ html, body {
 
 .assistant-bubble {
   width: 100%;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  overflow: hidden;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
 }
 
-/* Línea de metadatos limpia (zero-pill) */
+/* Línea de metadatos limpia y editorial flotante */
 .proof-of-routing {
-  border-bottom: 1px solid var(--border-subtle);
-  padding: 9px 16px;
+  border-bottom: none;
+  padding: 0;
+  margin-bottom: 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -882,26 +884,25 @@ html, body {
 
 .copy-response-btn {
   background: transparent;
-  border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border: none;
+  border-radius: 6px;
   color: var(--text-muted);
   font-family: var(--font-ui);
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 500;
-  padding: 2px 8px;
+  padding: 3px 7px;
   cursor: pointer;
-  transition: background-color 0.15s var(--ease-out), color 0.15s var(--ease-out), border-color 0.15s var(--ease-out);
+  transition: background-color 0.15s var(--ease-out), color 0.15s var(--ease-out);
 }
 
 .copy-response-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.06);
   color: var(--text-primary);
 }
 
 .copy-response-btn.copied {
   color: var(--status-ok);
-  border-color: rgba(52, 211, 153, 0.4);
+  background: transparent;
 }
 
 .routing-label {
@@ -911,7 +912,11 @@ html, body {
 }
 
 .assistant-content {
-  padding: 18px 20px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
   font-size: 0.94rem;
   line-height: 1.7;
   color: var(--text-primary);
@@ -2555,44 +2560,52 @@ html, body {
 .assistant-bubble {
   background: transparent;
   border: none;
+  box-shadow: none;
+  border-radius: 0;
   padding: 4px 0;
   width: 100%;
-  box-shadow: none;
 }
 
 .proof-of-routing {
   border-bottom: none;
-  padding-bottom: 0;
+  padding: 0;
   margin-bottom: 10px;
 }
 
 .routing-meta-left {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .ai-spark-badge {
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  background: rgba(192, 132, 252, 0.14);
-  border: 1px solid rgba(192, 132, 252, 0.28);
-  display: inline-grid;
-  place-items: center;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: #c084fc;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1;
   flex-shrink: 0;
 }
 
 .routing-provider {
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.9);
   letter-spacing: -0.01em;
 }
 
 .assistant-content {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  padding: 0;
   font-size: 0.955rem;
   line-height: 1.72;
   color: rgba(244, 244, 247, 0.89);
@@ -2605,17 +2618,17 @@ html, body {
 }
 
 .copy-response-btn {
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(255, 255, 255, 0.72);
-  padding: 3px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.54);
+  padding: 3px 7px;
   font-size: 11.5px;
 }
 
 .copy-response-btn:hover {
-  background: rgba(255, 255, 255, 0.10);
-  color: #ffffff;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.92);
 }
 
 .routing-sources a {
@@ -2834,54 +2847,201 @@ html, body {
   flex-shrink: 0;
 }
 
-.engine-selector {
+.engine-dropdown {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  min-width: 0;
-  flex-shrink: 1;
+  flex-shrink: 0;
 }
 
-.engine-option {
+.engine-trigger {
   appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #E4E4E7;
   font-family: var(--font-ui);
-  font-size: 0.75rem;
+  font-size: 0.76rem;
   font-weight: 500;
   letter-spacing: -0.005em;
-  line-height: 1.2;
-  padding: 5px 11px;
-  border-radius: 999px;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
-  flex-shrink: 0;
   transition:
-    background-color 160ms var(--ease-out),
-    color 160ms var(--ease-out),
-    box-shadow 160ms var(--ease-out);
+    background-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.engine-option:hover:not(.is-active) {
+.engine-trigger:hover {
+  background: rgba(255, 255, 255, 0.075);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #FAFAFA;
+}
+
+.engine-trigger.is-vekthor1 {
+  background: rgba(167, 139, 250, 0.10);
+  border-color: rgba(167, 139, 250, 0.32);
+  color: #EDE9FE;
+}
+
+.engine-trigger.is-vekthor1:hover {
+  background: rgba(167, 139, 250, 0.15);
+  border-color: rgba(167, 139, 250, 0.44);
+}
+
+.engine-dropdown.is-open .engine-trigger {
+  background: rgba(167, 139, 250, 0.14);
+  border-color: rgba(167, 139, 250, 0.45);
+  color: #F5F3FF;
+  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.12);
+}
+
+.engine-trigger:focus-visible {
+  outline: 2px solid rgba(167, 139, 250, 0.75);
+  outline-offset: 2px;
+}
+
+.engine-trigger-label {
+  display: inline-block;
+}
+
+.engine-trigger-chevron {
+  flex-shrink: 0;
+  color: rgba(228, 228, 231, 0.68);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease;
+}
+
+.engine-dropdown.is-open .engine-trigger-chevron {
+  transform: rotate(180deg);
+  color: #A78BFA;
+}
+
+.engine-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 248px;
+  max-width: min(300px, calc(100vw - 32px));
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px;
+  background: #0E0E12;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 14px;
+  box-shadow:
+    0 20px 48px -12px rgba(0, 0, 0, 0.88),
+    0 6px 18px -4px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(167, 139, 250, 0.06);
+  transform-origin: bottom left;
+  opacity: 0;
+  transform: translateY(4px) scale(0.97);
+  transition:
+    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.engine-menu[hidden] {
+  display: none;
+}
+
+.engine-menu.is-open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.engine-menu-option {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
   color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.045);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
-.engine-option.is-active {
-  background: rgba(192, 132, 252, 0.16);
-  color: #F4F4F5;
+.engine-menu-option:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.engine-menu-option.is-active {
+  background: rgba(167, 139, 250, 0.11);
+  border-color: rgba(167, 139, 250, 0.22);
+}
+
+.engine-menu-option:focus-visible {
+  outline: 2px solid rgba(167, 139, 250, 0.72);
+  outline-offset: -1px;
+}
+
+.engine-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.engine-option-title {
+  font-size: 0.81rem;
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(192, 132, 252, 0.34);
+  color: #F4F4F5;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
 }
 
-.engine-option:focus-visible {
-  outline: 2px solid rgba(192, 132, 252, 0.65);
-  outline-offset: 1px;
+.engine-menu-option.is-active .engine-option-title {
+  color: #FAF5FF;
+}
+
+.engine-option-subtitle {
+  font-size: 0.70rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.engine-option-check {
+  flex-shrink: 0;
+  color: #A78BFA;
+  opacity: 0;
+  transform: scale(0.85);
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.engine-menu-option.is-active .engine-option-check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .engine-trigger,
+  .engine-trigger-chevron,
+  .engine-menu,
+  .engine-menu-option,
+  .engine-option-check {
+    transition: none;
+  }
 }
 
 @media (max-width: 768px) {
@@ -2901,7 +3061,7 @@ html, body {
   }
 
   .composer-toolbar-left {
-    gap: 3px;
+    gap: 4px;
   }
 
   #attach-btn,
@@ -2917,14 +3077,10 @@ html, body {
     display: none;
   }
 
-  .engine-selector {
-    padding: 2px;
-    gap: 2px;
-  }
-
-  .engine-option {
-    font-size: 0.71rem;
-    padding: 5px 8px;
+  .engine-trigger {
+    height: 32px;
+    padding: 0 10px 0 11px;
+    font-size: 0.74rem;
   }
 
   .send-btn {
@@ -2937,9 +3093,22 @@ html, body {
   }
 }
 
-/* ── Badge Claro del Motor en Cabecera de Respuestas (Vekthor-1 / Vekthor Auto) ── */
+@media (max-width: 640px) {
+  .engine-menu {
+    min-width: 248px;
+    max-width: calc(100vw - 32px);
+    left: -12px;
+  }
+
+  .engine-option-subtitle {
+    white-space: normal;
+  }
+}
+
+/* ── Cabecera Editorial Flotante de Respuestas (Vekthor-1 / Vekthor Auto) ── */
 .proof-of-routing {
-  align-items: flex-start;
+  padding: 0;
+  align-items: center;
   gap: 10px;
 }
 
@@ -2956,26 +3125,28 @@ html, body {
   display: inline-flex;
   align-items: center;
   font-family: var(--font-ui);
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-weight: 600;
-  line-height: 1.15;
-  letter-spacing: -0.005em;
-  padding: 3px 9px;
-  border-radius: 999px;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .routing-provider.engine-badge.is-auto {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #E4E4E7;
+  background: transparent;
+  border: none;
+  color: rgba(244, 244, 247, 0.88);
 }
 
 .routing-provider.engine-badge.is-vekthor1 {
-  background: rgba(192, 132, 252, 0.15);
-  border: 1px solid rgba(192, 132, 252, 0.36);
-  color: #E9D5FF;
+  background: transparent;
+  border: none;
+  color: #C4B5FD;
 }
 
 .verification-status {
@@ -2989,7 +3160,7 @@ html, body {
 
 @media (max-width: 768px) {
   .proof-of-routing {
-    padding: 8px 12px 0;
+    padding: 0;
     gap: 8px;
   }
 
@@ -2998,8 +3169,8 @@ html, body {
   }
 
   .routing-provider.engine-badge {
-    font-size: 0.71rem;
-    padding: 2px 8px;
+    font-size: 0.75rem;
+    padding: 0;
   }
 
   .verification-status {

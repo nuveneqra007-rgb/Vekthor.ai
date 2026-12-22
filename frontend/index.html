@@ -225,30 +225,63 @@
 
               <span class="composer-divider" aria-hidden="true"></span>
 
-              <div
-                class="engine-selector"
-                id="engine-selector"
-                role="radiogroup"
-                aria-label="Seleccionar motor de Vekthor"
-              >
+              <div class="engine-dropdown" id="engine-selector">
                 <button
                   type="button"
-                  class="engine-option is-active"
-                  id="engine-opt-auto"
-                  role="radio"
-                  aria-checked="true"
-                  data-engine="auto"
-                  title="Motor inteligente rápido con búsqueda web y visión"
-                >Vekthor Auto</button>
-                <button
-                  type="button"
-                  class="engine-option"
-                  id="engine-opt-vekthor1"
-                  role="radio"
-                  aria-checked="false"
-                  data-engine="vekthor-1"
-                  title="Modelo propio Vekthor-1"
-                >Vekthor-1</button>
+                  class="engine-trigger"
+                  id="engine-trigger"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                  aria-controls="engine-menu"
+                  aria-label="Seleccionar motor de Vekthor"
+                >
+                  <span class="engine-trigger-label" id="engine-trigger-label">Vekthor Auto</span>
+                  <svg class="engine-trigger-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="6 9 12 15 18 9"/>
+                  </svg>
+                </button>
+
+                <div
+                  class="engine-menu"
+                  id="engine-menu"
+                  role="listbox"
+                  aria-label="Motores disponibles"
+                  hidden
+                >
+                  <button
+                    type="button"
+                    class="engine-menu-option is-active"
+                    id="engine-opt-auto"
+                    role="option"
+                    data-engine="auto"
+                    aria-selected="true"
+                  >
+                    <span class="engine-option-copy">
+                      <span class="engine-option-title">Vekthor Auto</span>
+                      <span class="engine-option-subtitle">Rápido · Multimodal (texto, voz e imágenes)</span>
+                    </span>
+                    <svg class="engine-option-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12"/>
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="engine-menu-option"
+                    id="engine-opt-vekthor1"
+                    role="option"
+                    data-engine="vekthor-1"
+                    aria-selected="false"
+                  >
+                    <span class="engine-option-copy">
+                      <span class="engine-option-title">Vekthor-1</span>
+                      <span class="engine-option-subtitle">Modelo propio · Nodo GPU dedicado</span>
+                    </span>
+                    <svg class="engine-option-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12"/>
+                    </svg>
+                  </button>
+                </div>
               </div>
             </div>
 

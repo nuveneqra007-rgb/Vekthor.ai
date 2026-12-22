@@ -34,6 +34,9 @@ const voiceStatusActions = $('voice-status-actions');
 const voiceCancelBtn = $('voice-cancel-btn');
 const voiceStopBtn = $('voice-stop-btn');
 const engineSelector = $('engine-selector');
+const engineTrigger = $('engine-trigger');
+const engineTriggerLabel = $('engine-trigger-label');
+const engineMenu = $('engine-menu');
 const engineOptAuto = $('engine-opt-auto');
 const engineOptVekthor1 = $('engine-opt-vekthor1');
 
@@ -103,18 +106,24 @@ let activeSessionId = getOrCreateSessionId();
 let selectedEngine = loadSelectedEngine();
 let noticeTimer = null;
 
+let isEngineMenuOpen = false;
+
 function applyEngineSelectorUI(engine) {
   const normalized = ALLOWED_ENGINES.has(engine) ? engine : 'auto';
   const isAuto = normalized === 'auto';
+  if (engineTriggerLabel) {
+    engineTriggerLabel.textContent = isAuto ? 'Vekthor Auto' : 'Vekthor-1';
+  }
+  if (engineTrigger) {
+    engineTrigger.classList.toggle('is-vekthor1', !isAuto);
+  }
   if (engineOptAuto) {
     engineOptAuto.classList.toggle('is-active', isAuto);
-    engineOptAuto.setAttribute('aria-checked', String(isAuto));
-    engineOptAuto.tabIndex = isAuto ? 0 : -1;
+    engineOptAuto.setAttribute('aria-selected', String(isAuto));
   }
   if (engineOptVekthor1) {
     engineOptVekthor1.classList.toggle('is-active', !isAuto);
-    engineOptVekthor1.setAttribute('aria-checked', String(!isAuto));
-    engineOptVekthor1.tabIndex = !isAuto ? 0 : -1;
+    engineOptVekthor1.setAttribute('aria-selected', String(!isAuto));
   }
   if (chatTextarea) {
     chatTextarea.placeholder = isAuto
@@ -133,24 +142,101 @@ function setSelectedEngine(nextEngine) {
   applyEngineSelectorUI(selectedEngine);
 }
 
-if (engineSelector) {
+function openEngineMenu({ focusActiveOption = false } = {}) {
+  if (!engineSelector || !engineTrigger || !engineMenu) return;
+  isEngineMenuOpen = true;
+  engineMenu.hidden = false;
+  engineTrigger.setAttribute('aria-expanded', 'true');
+  engineSelector.classList.add('is-open');
+  requestAnimationFrame(() => {
+    if (isEngineMenuOpen) {
+      engineMenu.classList.add('is-open');
+    }
+  });
+  if (focusActiveOption) {
+    const activeOpt = selectedEngine === 'vekthor-1' ? engineOptVekthor1 : engineOptAuto;
+    activeOpt?.focus();
+  }
+}
+
+function closeEngineMenu({ restoreFocus = false } = {}) {
+  if (!engineSelector || !engineTrigger || !engineMenu) return;
+  isEngineMenuOpen = false;
+  engineTrigger.setAttribute('aria-expanded', 'false');
+  engineSelector.classList.remove('is-open');
+  engineMenu.classList.remove('is-open');
+  engineMenu.hidden = true;
+  if (restoreFocus) {
+    engineTrigger.focus();
+  }
+}
+
+if (engineSelector && engineTrigger && engineMenu) {
   const engineOptions = [engineOptAuto, engineOptVekthor1].filter(Boolean);
-  engineOptions.forEach((btn) => {
-    btn.addEventListener('click', () => {
+
+  engineTrigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isEngineMenuOpen) {
+      closeEngineMenu();
+    } else {
+      openEngineMenu();
+    }
+  });
+
+  engineTrigger.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!isEngineMenuOpen) {
+        openEngineMenu({ focusActiveOption: true });
+      } else {
+        const activeOpt = selectedEngine === 'vekthor-1' ? engineOptVekthor1 : engineOptAuto;
+        activeOpt?.focus();
+      }
+    } else if (e.key === 'Escape' && isEngineMenuOpen) {
+      e.preventDefault();
+      closeEngineMenu({ restoreFocus: true });
+    }
+  });
+
+  engineOptions.forEach((btn, idx) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       const target = btn.getAttribute('data-engine');
       setSelectedEngine(target);
+      closeEngineMenu();
+      if (chatTextarea) {
+        chatTextarea.focus();
+      } else {
+        engineTrigger.focus();
+      }
     });
+
     btn.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        const nextBtn = btn === engineOptAuto ? engineOptVekthor1 : engineOptAuto;
-        if (nextBtn) {
-          setSelectedEngine(nextBtn.getAttribute('data-engine'));
-          nextBtn.focus();
-        }
+        const nextIdx = (idx + 1) % engineOptions.length;
+        engineOptions[nextIdx]?.focus();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeEngineMenu({ restoreFocus: true });
       }
     });
   });
+
+  document.addEventListener('click', (e) => {
+    if (!isEngineMenuOpen) return;
+    if (!engineSelector.contains(e.target)) {
+      closeEngineMenu();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isEngineMenuOpen) {
+      e.preventDefault();
+      closeEngineMenu({ restoreFocus: true });
+    }
+  });
+
   applyEngineSelectorUI(selectedEngine);
 }
 
