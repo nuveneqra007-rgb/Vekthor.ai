@@ -40,29 +40,34 @@
   <tr>
     <td width="50%" valign="top">
       <strong>✦ Vekthor-1 (v1.2 — Modelo Propio)</strong><br/><br/>
-      Fine-tuning real con <strong>QLoRA</strong> (<code>r=32</code>, <code>lora_alpha=64</code>, 5 épocas) sobre <strong>150 conversaciones curadas en español</strong>: identidad propia, Full-Stack Web, AppSec senior y rechazo estricto a extracción de prompt.<br/><br/>
+      Fine-tuning real con <strong>QLoRA</strong> (<code>r=32</code>, <code>lora_alpha=64</code>, 5 épocas) sobre el modelo base <strong>Qwen2.5-3B-Instruct</strong> con <strong>150 conversaciones curadas en español</strong>: identidad propia, Full-Stack Web, AppSec senior y resistencia a extracción de prompt.<br/><br/>
       · <a href="https://huggingface.co/alexanderlopez768/vekthor-1-3b"><code>alexanderlopez768/vekthor-1-3b</code></a> (pesos 16-bit)<br/>
-      · <a href="https://huggingface.co/alexanderlopez768/vekthor-1-3b-Q4_K_M-GGUF"><code>vekthor-1-3b-Q4_K_M-GGUF</code></a> (cuantizado)<br/>
-      · Fallback automático a <code>Vekthor Auto</code> si el nodo está apagado o la consulta requiere imagen o web en vivo.
+      · <a href="https://huggingface.co/alexanderlopez768/vekthor-1-3b-Q4_K_M-GGUF"><code>vekthor-1-3b-Q4_K_M-GGUF</code></a> (cuantizado para <strong>Ollama</strong> + <strong>Cloudflare Tunnel</strong>)<br/>
+      · Fallback automático a <code>Vekthor Auto</code> si el nodo GPU está apagado o la consulta requiere imagen o web en vivo.
     </td>
     <td width="50%" valign="top">
-      <strong>⚡ Vekthor Auto (Orquestador Multimodal)</strong><br/><br/>
-      Motor por defecto optimizado para latencia mínima, contraste con fuentes y experiencia limpia con <strong>cero exposición de proveedores externos</strong> en UI ni en SSE.<br/><br/>
-      · Streaming SSE sub-segundo con caché semántica<br/>
-      · Notas de voz en <code>POST /api/transcribe</code> (MIME + Base64 + tope 4 MB)<br/>
-      · Visión de imágenes + memoria RAG híbrida en <strong>Turso libSQL</strong> (FTS5 + vectores, cap 350 ms).
+      <strong>⚡ Vekthor Auto (Orquestador Multi-LLM)</strong><br/><br/>
+      Router de servidor con failover automático entre proveedores de IA reales, optimizado para latencia mínima y alta disponibilidad:<br/><br/>
+      · <strong>Google Gemini API</strong>: razonamiento multimodal, visión de imágenes y grounding web<br/>
+      · <strong>Groq API</strong>: inferencia ultrarrápida (LLaMA) + transcripción de voz (<strong>Whisper</strong>) en <code>POST /api/transcribe</code><br/>
+      · <strong>OpenRouter API</strong>: respaldo automático ante límites de cuota o caídas<br/>
+      · <strong>Turso (libSQL)</strong>: memoria RAG híbrida (FTS5 + vectores, cap 350 ms).
     </td>
   </tr>
 </table>
 
 ---
 
-## Stack
+## Stack & Proveedores de IA
 
 <div align="center">
   <img src="https://img.shields.io/badge/TypeScript-09090B?style=for-the-badge&logo=typescript&logoColor=3178C6" alt="TypeScript" />
   <img src="https://img.shields.io/badge/Node.js_22-09090B?style=for-the-badge&logo=nodedotjs&logoColor=5FA04E" alt="Node.js 22" />
   <img src="https://img.shields.io/badge/Express_5-09090B?style=for-the-badge&logo=express&logoColor=F4F4F5" alt="Express 5" />
+  <img src="https://img.shields.io/badge/Google_Gemini-09090B?style=for-the-badge&logo=googlegemini&logoColor=8E75B2" alt="Google Gemini" />
+  <img src="https://img.shields.io/badge/Groq_API-09090B?style=for-the-badge&logoColor=F55036" alt="Groq API" />
+  <img src="https://img.shields.io/badge/OpenRouter-09090B?style=for-the-badge&logoColor=A78BFA" alt="OpenRouter" />
+  <img src="https://img.shields.io/badge/Ollama-09090B?style=for-the-badge&logo=ollama&logoColor=F4F4F5" alt="Ollama" />
   <img src="https://img.shields.io/badge/Turso_libSQL-09090B?style=for-the-badge&logo=turso&logoColor=4FF8D2" alt="Turso libSQL" />
   <img src="https://img.shields.io/badge/Python_QLoRA-09090B?style=for-the-badge&logo=python&logoColor=3776AB" alt="Python QLoRA" />
   <img src="https://img.shields.io/badge/Hugging_Face-09090B?style=for-the-badge&logo=huggingface&logoColor=F59E0B" alt="Hugging Face" />
