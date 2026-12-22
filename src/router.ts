@@ -94,10 +94,43 @@ export const DEFAULT_VISION_PROMPT =
   'Analiza detalladamente esta imagen: describe qué ves, transcribe cualquier texto o código visible y explica su contenido.';
 
 export const OPENROUTER_VISION_MODELS = [
-  'google/gemma-3-27b-it:free',
-  'qwen/qwen2.5-vl-72b-instruct:free',
-  'meta-llama/llama-4-scout:free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
 ] as const;
+
+export const OPENROUTER_VISION_SYSTEM_PROMPT =
+  'Eres Vekthor AI, un asistente experto en visión multimodal. Analiza las imágenes adjuntas con precisión, describe fielmente lo que ves y transcribe cualquier texto o código visible en español claro y directo. Nunca inventes contenido que no aparezca en la imagen.';
+
+export interface OpenRouterModelCatalogEntry {
+  id: string;
+  pricing?: { prompt?: string; completion?: string };
+  architecture?: { input_modalities?: string[] };
+}
+
+export function extractOpenRouterFreeVisionModels(
+  models: OpenRouterModelCatalogEntry[]
+): string[] {
+  return Array.from(
+    new Set(
+      models
+        .filter((m) => {
+          if (!m || typeof m.id !== 'string' || !m.id.trim()) return false;
+          const isFree =
+            m.id.endsWith(':free') ||
+            (m.pricing?.prompt === '0' && m.pricing?.completion === '0');
+          const supportsImage =
+            Array.isArray(m.architecture?.input_modalities) &&
+            m.architecture.input_modalities.some(
+              (mod) => typeof mod === 'string' && mod.toLowerCase() === 'image'
+            );
+          return isFree && supportsImage;
+        })
+        .map((m) => m.id.trim())
+    )
+  );
+}
 
 const DEPRECATED_OR_EXCLUDED_GEMINI_MODELS = new Set([
   'gemini-1.5-flash',
@@ -164,21 +197,35 @@ export function normalizeVisionPrompt(prompt: string, hasImages: boolean): strin
 }
 
 export function resolveOpenRouterVisionModels(
-  liveFree: string[] = [],
+  liveFreeVision: string[] = [],
   configuredVisionModel?: string
 ): string[] {
   const configured = (configuredVisionModel || '').trim();
-  const dynamicVisionFree = liveFree.filter(
-    (m) =>
-      m.endsWith(':free') &&
-      /(^|\/)(?:.*(?:vl|vision|gemma-3|llama-4|pixtral|llava|internvl|molmo|omni|multimodal))/i.test(m)
+  const discoveredVision = Array.from(
+    new Set(
+      liveFreeVision
+        .map((m) => (typeof m === 'string' ? m.trim() : ''))
+        .filter((m) => Boolean(m) && m !== 'openrouter/free')
+    )
   );
+  if (discoveredVision.length === 0) {
+    return Array.from(new Set([configured, ...OPENROUTER_VISION_MODELS].filter(Boolean)));
+  }
+
+  const liveSet = new Set(discoveredVision);
+  const confirmedPreferred = OPENROUTER_VISION_MODELS.filter((m) => liveSet.has(m));
+  const otherLiveVision = discoveredVision.filter(
+    (m) => !(OPENROUTER_VISION_MODELS as readonly string[]).includes(m)
+  );
+  const fallbackDefaults = OPENROUTER_VISION_MODELS.filter((m) => !liveSet.has(m));
+
   return Array.from(
     new Set(
       [
         configured,
-        ...OPENROUTER_VISION_MODELS,
-        ...dynamicVisionFree,
+        ...confirmedPreferred,
+        ...otherLiveVision,
+        ...fallbackDefaults,
       ].filter(Boolean)
     )
   );
@@ -445,10 +492,15 @@ export function resolveGroqCandidateModels(
   isVision = false
 ): string[] {
   if (isVision) {
-    return [
-      'meta-llama/llama-4-scout-17b-16e-instruct',
-      'meta-llama/llama-4-maverick-17b-128e-instruct',
-    ];
+    const configuredGroqVision = (process.env.GROQ_VISION_MODEL || '').trim();
+    return Array.from(
+      new Set(
+        [
+          configuredGroqVision,
+          'meta-llama/llama-4-scout-17b-16e-instruct',
+        ].filter(Boolean)
+      )
+    );
   }
   const isFastGeneralChat =
     classification.intent !== 'code' &&
@@ -559,7 +611,7 @@ export function getProviderChainOrder(
   hasVekthor1Endpoint = false
 ): string[] {
   const autoChain = hasImages
-    ? ['Google AI Studio', 'Groq', 'OpenRouter']
+    ? ['Google AI Studio', 'OpenRouter', 'Groq']
     : requiresLiveSearch
     ? ['Google AI Studio', 'Groq', 'OpenRouter']
     : ['Groq', 'Google AI Studio', 'OpenRouter'];
@@ -784,6 +836,7 @@ export async function* callVekthor1(params: {
 // ── OpenRouter (Primario para Chat rotando entre :free) ──────────────────────
 
 let cachedOpenRouterFreeModels: string[] = [];
+let cachedOpenRouterFreeVisionModels: string[] = [];
 let lastOpenRouterCacheTime = 0;
 
 async function getLiveOpenRouterFreeModels(): Promise<string[]> {
@@ -798,7 +851,7 @@ async function getLiveOpenRouterFreeModels(): Promise<string[]> {
     clearTimeout(timer);
     if (res.ok) {
       const data = (await res.json()) as {
-        data?: Array<{ id: string; pricing?: { prompt?: string; completion?: string } }>;
+        data?: OpenRouterModelCatalogEntry[];
       };
       if (Array.isArray(data?.data)) {
         cachedOpenRouterFreeModels = data.data
@@ -808,6 +861,7 @@ async function getLiveOpenRouterFreeModels(): Promise<string[]> {
               (m.pricing && m.pricing.prompt === '0' && m.pricing.completion === '0')
           )
           .map((m) => m.id);
+        cachedOpenRouterFreeVisionModels = extractOpenRouterFreeVisionModels(data.data);
         lastOpenRouterCacheTime = now;
       }
     }
@@ -846,11 +900,12 @@ async function* callOpenRouter(params: {
     void getLiveOpenRouterFreeModels().catch(() => {});
   }
   const liveFree = cachedOpenRouterFreeModels;
+  const liveFreeVision = cachedOpenRouterFreeVisionModels;
 
   let candidateModels: string[];
   if (isVision) {
     const configuredVision = (modelName || process.env.OPENROUTER_VISION_MODEL || '').trim();
-    candidateModels = resolveOpenRouterVisionModels(liveFree, configuredVision);
+    candidateModels = resolveOpenRouterVisionModels(liveFreeVision, configuredVision);
   } else if (isCode) {
     const configuredCode = (process.env.OPENROUTER_CODE_MODEL || '').trim();
     const dynamicCode = liveFree.filter(
@@ -896,7 +951,8 @@ async function* callOpenRouter(params: {
           | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
       };
 
-  const messages: OpenRouterMsg[] = [{ role: 'system', content: systemInstruction }];
+  const openRouterSystemPrompt = isVision ? OPENROUTER_VISION_SYSTEM_PROMPT : systemInstruction;
+  const messages: OpenRouterMsg[] = [{ role: 'system', content: openRouterSystemPrompt }];
   for (const h of history) {
     messages.push({ role: 'user', content: h.message });
     messages.push({ role: 'assistant', content: h.response });
@@ -1152,8 +1208,9 @@ export async function* executeGeminiModelChain<TChunk extends { text?: string; g
         console.warn(`[Gemini] Fallo en ${modelName} (intento ${attempt}/${maxAttempts}): ${parsedErr}`);
         lastError = `${modelName}: ${parsedErr}`;
         if (streamedAny) break;
-        // Failover inmediato ante TTFT timeout: no repetir 3 veces un modelo colgado
-        if (ttftTimedOut) break;
+        // Failover inmediato ante TTFT timeout o cuota agotada (429 / RESOURCE_EXHAUSTED / quota)
+        const isQuotaError = /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(parsedErr);
+        if (ttftTimedOut || isQuotaError) break;
         const isTransient = isTransientProviderError(parsedErr) || controller.signal.aborted;
         if (attempt < maxAttempts && isTransient && !signal?.aborted) {
           const backoffMs = getRetryBackoffDelayMs(attempt); // 1000ms -> 2000ms
@@ -2032,7 +2089,7 @@ export async function* routeAndStream(params: {
 
   // Cadena dinámica:
   // - Vekthor-1 (si se seleccionó y es texto/código sin imagen ni búsqueda web en vivo, con fallback automático a Vekthor Auto)
-  // - Visión: Google AI Studio (gemini-2.5-flash -> lite) -> Groq Vision (llama-4-scout -> maverick) -> OpenRouter Vision
+  // - Visión: Google AI Studio (gemini-2.5-flash -> lite) -> OpenRouter Vision -> Groq Vision (llama-4-scout)
   // - Búsqueda web en vivo: Google AI Studio (con Google Search grounding) -> Groq -> OpenRouter
   // - Chat directo sin búsqueda web: Groq (Llama ultra-rápido <300ms TTFT) -> Google AI Studio -> OpenRouter
   type ChainEntry = [string, () => AsyncGenerator<string, void, unknown>];

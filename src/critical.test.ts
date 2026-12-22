@@ -521,7 +521,7 @@ test('Vekthor-1 transparently falls back to Vekthor Auto on images, live search,
   // 1. Images & live web search skip Vekthor-1 directly in chain order
   assert.deepEqual(
     getProviderChainOrder(true, false, 'vekthor-1', true),
-    ['Google AI Studio', 'Groq', 'OpenRouter']
+    ['Google AI Studio', 'OpenRouter', 'Groq']
   );
   assert.deepEqual(
     getProviderChainOrder(false, true, 'vekthor-1', true),
