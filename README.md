@@ -48,10 +48,10 @@
     <td width="50%" valign="top">
       <strong>⚡ Vekthor Auto (Orquestador Multi-LLM)</strong><br/><br/>
       Router de servidor con failover automático entre proveedores de IA reales, optimizado para latencia mínima y alta disponibilidad:<br/><br/>
-      · <strong>Google Gemini API</strong>: razonamiento multimodal, visión de imágenes y grounding web<br/>
+      · <strong>Google Gemini API</strong>: razonamiento multimodal, visión de imágenes con failover actualizado y grounding web<br/>
       · <strong>Groq API</strong>: inferencia ultrarrápida (LLaMA) + transcripción de voz (<strong>Whisper</strong>) en <code>POST /api/transcribe</code><br/>
       · <strong>OpenRouter API</strong>: respaldo automático ante límites de cuota o caídas<br/>
-      · <strong>Turso (libSQL)</strong>: memoria RAG híbrida (FTS5 + vectores, cap 350 ms).
+      · <strong>Turso (libSQL)</strong>: memoria RAG híbrida (FTS5 + vectores, cap 350 ms) · interfaz limpia con selector desplegable de motor y respuestas flotantes.
     </td>
   </tr>
 </table>
